@@ -1535,8 +1535,11 @@ def get_performance_available_months() -> list:
     c = conn.cursor()
     try:
         c.execute("""
-            SELECT DISTINCT substr(date, 1, 7) as month 
-            FROM performance_records 
+            SELECT DISTINCT month FROM (
+                SELECT substr(date, 1, 7) as month FROM performance_records
+                UNION
+                SELECT substr(date, 1, 7) as month FROM loss_records
+            )
             ORDER BY month DESC
         """)
         rows = c.fetchall()
@@ -1589,17 +1592,36 @@ def get_performance_summary(year: int, month: int) -> dict:
         employee_data[cu_id]["profit"] += profit  # 记录累计利润用于计算提成
         employee_data[cu_id]["is_customer"] = True
 
-    # 再计算每个员工的亏损承担
+    # 再计算每个员工的亏损承担（没有业绩记录的在职员工也需要计入）
+    current_operators = list_operators()
     for l in (loss_records or []):
         # 通道员工承担
         ch_id = l['channel_employee_id']
-        if ch_id in employee_data:
-            employee_data[ch_id]["loss_bear"] += l.get('channel_bear', 0)
+        if ch_id:
+            if ch_id not in employee_data and ch_id in current_operators:
+                op_info = current_operators.get(ch_id, {})
+                employee_data[ch_id] = {
+                    "name": l.get('channel_employee_name') or op_info.get('first_name') or f"员工{ch_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0
+                }
+            if ch_id in employee_data:
+                employee_data[ch_id]["loss_bear"] += l.get('channel_bear', 0)
 
         # 客户员工承担
         cu_id = l['customer_employee_id']
-        if cu_id in employee_data:
-            employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
+        if cu_id:
+            if cu_id not in employee_data and cu_id in current_operators:
+                op_info = current_operators.get(cu_id, {})
+                employee_data[cu_id] = {
+                    "name": l.get('customer_employee_name') or op_info.get('first_name') or f"员工{cu_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0
+                }
+            if cu_id in employee_data:
+                employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
 
     # 计算提成：根据员工类型使用不同的提成比例（提成 = 利润 × 提成比例）
     for emp_id in employee_data:
@@ -5073,8 +5095,11 @@ def get_performance_available_months() -> list:
     c = conn.cursor()
     try:
         c.execute("""
-            SELECT DISTINCT substr(date, 1, 7) as month 
-            FROM performance_records 
+            SELECT DISTINCT month FROM (
+                SELECT substr(date, 1, 7) as month FROM performance_records
+                UNION
+                SELECT substr(date, 1, 7) as month FROM loss_records
+            )
             ORDER BY month DESC
         """)
         rows = c.fetchall()
@@ -5127,17 +5152,36 @@ def get_performance_summary(year: int, month: int) -> dict:
         employee_data[cu_id]["profit"] += profit  # 记录累计利润用于计算提成
         employee_data[cu_id]["is_customer"] = True
 
-    # 再计算每个员工的亏损承担
+    # 再计算每个员工的亏损承担（没有业绩记录的在职员工也需要计入）
+    current_operators = list_operators()
     for l in (loss_records or []):
         # 通道员工承担
         ch_id = l['channel_employee_id']
-        if ch_id in employee_data:
-            employee_data[ch_id]["loss_bear"] += l.get('channel_bear', 0)
+        if ch_id:
+            if ch_id not in employee_data and ch_id in current_operators:
+                op_info = current_operators.get(ch_id, {})
+                employee_data[ch_id] = {
+                    "name": l.get('channel_employee_name') or op_info.get('first_name') or f"员工{ch_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0
+                }
+            if ch_id in employee_data:
+                employee_data[ch_id]["loss_bear"] += l.get('channel_bear', 0)
 
         # 客户员工承担
         cu_id = l['customer_employee_id']
-        if cu_id in employee_data:
-            employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
+        if cu_id:
+            if cu_id not in employee_data and cu_id in current_operators:
+                op_info = current_operators.get(cu_id, {})
+                employee_data[cu_id] = {
+                    "name": l.get('customer_employee_name') or op_info.get('first_name') or f"员工{cu_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0
+                }
+            if cu_id in employee_data:
+                employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
 
     # 计算提成：根据员工类型使用不同的提成比例（提成 = 利润 × 提成比例）
     for emp_id in employee_data:
