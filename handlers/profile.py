@@ -768,7 +768,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     # 公司总利润和本月亏损（使用引用模块）
     text += "<blockquote>"
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
-    if summary.get('total_loss', 0) > 0:
+    if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
@@ -874,7 +874,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
 
-            if loss_bear > 0:
+            if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
 
             commission_info = f"• <a href=\"tg://user?id={emp_id}\">{data['name']}</a>：总收入 {total_income:.2f} USDT\n"
@@ -1271,7 +1271,7 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
     # 公司总利润和本月亏损（使用引用模块）
     text += "<blockquote>"
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
-    if summary.get('total_loss', 0) > 0:
+    if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
@@ -1377,7 +1377,7 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
 
-            if loss_bear > 0:
+            if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
 
             commission_info = f"• <a href=\"tg://user?id={emp_id}\">{data['name']}</a>：总收入 {total_income:.2f} USDT\n"
@@ -2168,7 +2168,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
     <div class="header">
         <h1>📊 {title} 业绩汇总</h1>
         <div class="profit">公司总利润：{total_profit:.2f} USDT</div>
-        {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss > 0 else ''}
+        {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss != 0 else ''}
         {f'<div class="loss">公司费用（渠道费/技术费/响应速度奖）：{total_company_fees:.2f} USDT</div>' if total_company_fees > 0 else ''}
     </div>
     <div class="table-container">
@@ -2277,7 +2277,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
             else:
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）</span>"
 
-        if loss_bear > 0:
+        if loss_bear != 0:
             details += f"<span class=\"employee-loss\">承担亏损 {loss_bear:.2f} USDT</span>"
 
         html += f"""        <div class="employee-card">
@@ -3947,7 +3947,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     # 公司总利润和本月亏损（使用引用模块）
     text += "<blockquote>"
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
-    if summary.get('total_loss', 0) > 0:
+    if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
@@ -4053,7 +4053,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
 
-            if loss_bear > 0:
+            if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
 
             commission_info = f"• <a href=\"tg://user?id={emp_id}\">{data['name']}</a>：总收入 {total_income:.2f} USDT\n"
@@ -4450,7 +4450,7 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
     # 公司总利润和本月亏损（使用引用模块）
     text += "<blockquote>"
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
-    if summary.get('total_loss', 0) > 0:
+    if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
@@ -4556,7 +4556,7 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
 
-            if loss_bear > 0:
+            if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
 
             commission_info = f"• <a href=\"tg://user?id={emp_id}\">{data['name']}</a>：总收入 {total_income:.2f} USDT\n"
@@ -5347,7 +5347,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
     <div class="header">
         <h1>📊 {title} 业绩汇总</h1>
         <div class="profit">公司总利润：{total_profit:.2f} USDT</div>
-        {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss > 0 else ''}
+        {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss != 0 else ''}
         {f'<div class="loss">公司费用（渠道费/技术费/响应速度奖）：{total_company_fees:.2f} USDT</div>' if total_company_fees > 0 else ''}
     </div>
     <div class="table-container">
@@ -5456,7 +5456,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
             else:
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）</span>"
 
-        if loss_bear > 0:
+        if loss_bear != 0:
             details += f"<span class=\"employee-loss\">承担亏损 {loss_bear:.2f} USDT</span>"
 
         html += f"""        <div class="employee-card">
