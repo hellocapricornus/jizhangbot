@@ -613,6 +613,27 @@ def init_db():
     c.execute("CREATE INDEX IF NOT EXISTS idx_loss_channel_emp ON loss_records(channel_employee_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_loss_customer_emp ON loss_records(customer_employee_id)")
 
+    # ========== 追回奖励记录表 ==========
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS recovery_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            amount REAL NOT NULL,
+            channel_reward REAL NOT NULL,
+            customer_reward REAL NOT NULL,
+            channel_employee_id INTEGER NOT NULL,
+            channel_employee_name TEXT DEFAULT '',
+            customer_employee_id INTEGER NOT NULL,
+            customer_employee_name TEXT DEFAULT '',
+            reason TEXT DEFAULT '',
+            created_by INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            date TEXT NOT NULL
+        )
+    """)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_date ON recovery_records(date)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_channel_emp ON recovery_records(channel_employee_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_customer_emp ON recovery_records(customer_employee_id)")
+
     # ========== 比例设置表 ==========
     c.execute("""
         CREATE TABLE IF NOT EXISTS performance_settings (
@@ -1539,6 +1560,8 @@ def get_performance_available_months() -> list:
                 SELECT substr(date, 1, 7) as month FROM performance_records
                 UNION
                 SELECT substr(date, 1, 7) as month FROM loss_records
+                UNION
+                SELECT substr(date, 1, 7) as month FROM recovery_records
             )
             ORDER BY month DESC
         """)
@@ -1554,6 +1577,7 @@ def get_performance_summary(year: int, month: int) -> dict:
     """获取指定月份的业绩汇总"""
     records = get_performance_records(year, month)
     loss_records = get_loss_records(year, month)
+    recovery_records = get_recovery_records(year, month)
     settings = get_performance_settings()
 
     commission_rate = settings.get('commission_rate', 0.1)
@@ -1564,6 +1588,8 @@ def get_performance_summary(year: int, month: int) -> dict:
     performance_profit = sum(r['profit'] for r in records) if records else 0
     # 亏损总金额
     total_loss = sum(l['amount'] for l in loss_records) if loss_records else 0
+    # 追回奖励独立统计，不计入公司总利润
+    total_recovery = sum(r['amount'] for r in recovery_records) if recovery_records else 0
     # 公司总利润 = 业绩总利润 - 亏损总金额
     company_total_profit = performance_profit - total_loss
 
@@ -1622,6 +1648,36 @@ def get_performance_summary(year: int, month: int) -> dict:
                 }
             if cu_id in employee_data:
                 employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
+
+    # 追回奖励由通道员工和客户员工平分，仅计入个人收入
+    for emp in employee_data.values():
+        emp["recovery_reward"] = 0
+    for r in (recovery_records or []):
+        ch_id = r['channel_employee_id']
+        if ch_id:
+            if ch_id not in employee_data and ch_id in current_operators:
+                op_info = current_operators.get(ch_id, {})
+                employee_data[ch_id] = {
+                    "name": r.get('channel_employee_name') or op_info.get('first_name') or f"员工{ch_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0, "recovery_reward": 0
+                }
+            if ch_id in employee_data:
+                employee_data[ch_id]["recovery_reward"] += r.get('channel_reward', 0)
+
+        cu_id = r['customer_employee_id']
+        if cu_id:
+            if cu_id not in employee_data and cu_id in current_operators:
+                op_info = current_operators.get(cu_id, {})
+                employee_data[cu_id] = {
+                    "name": r.get('customer_employee_name') or op_info.get('first_name') or f"员工{cu_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0, "recovery_reward": 0
+                }
+            if cu_id in employee_data:
+                employee_data[cu_id]["recovery_reward"] += r.get('customer_reward', 0)
 
     # 计算提成：根据员工类型使用不同的提成比例（提成 = 利润 × 提成比例）
     for emp_id in employee_data:
@@ -1933,8 +1989,10 @@ def get_performance_summary(year: int, month: int) -> dict:
     return {
         "records": records or [],
         "loss_records": loss_records or [],
+        "recovery_records": recovery_records or [],
         "total_profit": company_total_profit,
         "total_loss": total_loss,
+        "total_recovery": total_recovery,
         "performance_profit": performance_profit,
         "employee_commission": employee_commission,
         "employee_performance": employee_performance,
@@ -2081,6 +2139,58 @@ def refresh_performance_employee_names() -> int:
     except Exception as e:
         logger.error(f"刷新员工名称失败: {e}")
         return 0
+    finally:
+        conn.close()
+
+
+# ========== 追回奖励记录相关操作 ==========
+def add_recovery_record(amount: float, channel_employee_id: int, channel_employee_name: str,
+                        customer_employee_id: int, customer_employee_name: str, reason: str,
+                        created_by: int, date: str = None) -> int:
+    """添加追回奖励，通道与客户员工平分，返回记录ID"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        channel_reward = round(amount / 2, 2)
+        customer_reward = round(amount - channel_reward, 2)
+        if not date:
+            date = datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO recovery_records
+            (amount, channel_reward, customer_reward,
+             channel_employee_id, channel_employee_name,
+             customer_employee_id, customer_employee_name,
+             reason, created_by, created_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (amount, channel_reward, customer_reward,
+              channel_employee_id, channel_employee_name,
+              customer_employee_id, customer_employee_name,
+              reason, created_by, int(time.time()), date))
+        conn.commit()
+        return c.lastrowid
+    except Exception as e:
+        logger.error(f"添加追回奖励失败: {e}")
+        return 0
+    finally:
+        conn.close()
+
+
+def get_recovery_records(year: int = None, month: int = None) -> list:
+    """获取追回奖励记录，可按年月筛选"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        if year and month:
+            c.execute(
+                "SELECT * FROM recovery_records WHERE date LIKE ? ORDER BY date DESC, id DESC",
+                (f"{year}-{month:02d}-%",)
+            )
+        else:
+            c.execute("SELECT * FROM recovery_records ORDER BY date DESC, id DESC")
+        return [dict(row) for row in c.fetchall()]
+    except Exception as e:
+        logger.error(f"获取追回奖励记录失败: {e}")
+        return []
     finally:
         conn.close()
 
@@ -4173,6 +4283,27 @@ def init_db():
     c.execute("CREATE INDEX IF NOT EXISTS idx_loss_channel_emp ON loss_records(channel_employee_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_loss_customer_emp ON loss_records(customer_employee_id)")
 
+    # ========== 追回奖励记录表 ==========
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS recovery_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            amount REAL NOT NULL,
+            channel_reward REAL NOT NULL,
+            customer_reward REAL NOT NULL,
+            channel_employee_id INTEGER NOT NULL,
+            channel_employee_name TEXT DEFAULT '',
+            customer_employee_id INTEGER NOT NULL,
+            customer_employee_name TEXT DEFAULT '',
+            reason TEXT DEFAULT '',
+            created_by INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            date TEXT NOT NULL
+        )
+    """)
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_date ON recovery_records(date)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_channel_emp ON recovery_records(channel_employee_id)")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_recovery_customer_emp ON recovery_records(customer_employee_id)")
+
     # ========== 比例设置表 ==========
     c.execute("""
         CREATE TABLE IF NOT EXISTS performance_settings (
@@ -5099,6 +5230,8 @@ def get_performance_available_months() -> list:
                 SELECT substr(date, 1, 7) as month FROM performance_records
                 UNION
                 SELECT substr(date, 1, 7) as month FROM loss_records
+                UNION
+                SELECT substr(date, 1, 7) as month FROM recovery_records
             )
             ORDER BY month DESC
         """)
@@ -5114,6 +5247,7 @@ def get_performance_summary(year: int, month: int) -> dict:
     """获取指定月份的业绩汇总"""
     records = get_performance_records(year, month)
     loss_records = get_loss_records(year, month)
+    recovery_records = get_recovery_records(year, month)
     settings = get_performance_settings()
 
     commission_rate = settings.get('commission_rate', 0.1)
@@ -5124,6 +5258,8 @@ def get_performance_summary(year: int, month: int) -> dict:
     performance_profit = sum(r['profit'] for r in records) if records else 0
     # 亏损总金额
     total_loss = sum(l['amount'] for l in loss_records) if loss_records else 0
+    # 追回奖励独立统计，不计入公司总利润
+    total_recovery = sum(r['amount'] for r in recovery_records) if recovery_records else 0
     # 公司总利润 = 业绩总利润 - 亏损总金额
     company_total_profit = performance_profit - total_loss
 
@@ -5182,6 +5318,36 @@ def get_performance_summary(year: int, month: int) -> dict:
                 }
             if cu_id in employee_data:
                 employee_data[cu_id]["loss_bear"] += l.get('customer_bear', 0)
+
+    # 追回奖励由通道员工和客户员工平分，仅计入个人收入
+    for emp in employee_data.values():
+        emp["recovery_reward"] = 0
+    for r in (recovery_records or []):
+        ch_id = r['channel_employee_id']
+        if ch_id:
+            if ch_id not in employee_data and ch_id in current_operators:
+                op_info = current_operators.get(ch_id, {})
+                employee_data[ch_id] = {
+                    "name": r.get('channel_employee_name') or op_info.get('first_name') or f"员工{ch_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0, "recovery_reward": 0
+                }
+            if ch_id in employee_data:
+                employee_data[ch_id]["recovery_reward"] += r.get('channel_reward', 0)
+
+        cu_id = r['customer_employee_id']
+        if cu_id:
+            if cu_id not in employee_data and cu_id in current_operators:
+                op_info = current_operators.get(cu_id, {})
+                employee_data[cu_id] = {
+                    "name": r.get('customer_employee_name') or op_info.get('first_name') or f"员工{cu_id}",
+                    "performance": 0, "profit": 0, "loss_bear": 0, "commission": 0,
+                    "is_channel": False, "is_customer": False,
+                    "base_salary": 0, "incentive": 0, "recovery_reward": 0
+                }
+            if cu_id in employee_data:
+                employee_data[cu_id]["recovery_reward"] += r.get('customer_reward', 0)
 
     # 计算提成：根据员工类型使用不同的提成比例（提成 = 利润 × 提成比例）
     for emp_id in employee_data:
@@ -5493,8 +5659,10 @@ def get_performance_summary(year: int, month: int) -> dict:
     return {
         "records": records or [],
         "loss_records": loss_records or [],
+        "recovery_records": recovery_records or [],
         "total_profit": company_total_profit,
         "total_loss": total_loss,
+        "total_recovery": total_recovery,
         "performance_profit": performance_profit,
         "employee_commission": employee_commission,
         "employee_performance": employee_performance,
@@ -5641,6 +5809,58 @@ def refresh_performance_employee_names() -> int:
     except Exception as e:
         logger.error(f"刷新员工名称失败: {e}")
         return 0
+    finally:
+        conn.close()
+
+
+# ========== 追回奖励记录相关操作 ==========
+def add_recovery_record(amount: float, channel_employee_id: int, channel_employee_name: str,
+                        customer_employee_id: int, customer_employee_name: str, reason: str,
+                        created_by: int, date: str = None) -> int:
+    """添加追回奖励，通道与客户员工平分，返回记录ID"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        channel_reward = round(amount / 2, 2)
+        customer_reward = round(amount - channel_reward, 2)
+        if not date:
+            date = datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO recovery_records
+            (amount, channel_reward, customer_reward,
+             channel_employee_id, channel_employee_name,
+             customer_employee_id, customer_employee_name,
+             reason, created_by, created_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (amount, channel_reward, customer_reward,
+              channel_employee_id, channel_employee_name,
+              customer_employee_id, customer_employee_name,
+              reason, created_by, int(time.time()), date))
+        conn.commit()
+        return c.lastrowid
+    except Exception as e:
+        logger.error(f"添加追回奖励失败: {e}")
+        return 0
+    finally:
+        conn.close()
+
+
+def get_recovery_records(year: int = None, month: int = None) -> list:
+    """获取追回奖励记录，可按年月筛选"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        if year and month:
+            c.execute(
+                "SELECT * FROM recovery_records WHERE date LIKE ? ORDER BY date DESC, id DESC",
+                (f"{year}-{month:02d}-%",)
+            )
+        else:
+            c.execute("SELECT * FROM recovery_records ORDER BY date DESC, id DESC")
+        return [dict(row) for row in c.fetchall()]
+    except Exception as e:
+        logger.error(f"获取追回奖励记录失败: {e}")
+        return []
     finally:
         conn.close()
 
