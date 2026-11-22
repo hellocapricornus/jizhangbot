@@ -42,6 +42,7 @@ LOSS_DELETE = 25
 
 # ========== 比例设置状态 ==========
 PERFORMANCE_SETTINGS = 26
+RECOVERY_RECORD = 27
 
 def _is_keyboard_button(text: str) -> bool:
     """检查是否是键盘按钮"""
@@ -733,6 +734,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
         keyboard = [
             [InlineKeyboardButton("➕ 记录业绩", callback_data="profile_performance_record"),
              InlineKeyboardButton("➖ 记录亏损", callback_data="profile_loss_record")],
+            [InlineKeyboardButton("追回奖励", callback_data="profile_recovery_record")],
             [InlineKeyboardButton("◀️ 返回个人中心", callback_data="profile_return")],
         ]
         await query.message.edit_text(
@@ -770,6 +772,8 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
     if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
+    if summary.get('total_recovery', 0) != 0:
+        text += f"<b>本月追回奖励：{summary['total_recovery']:.2f} USDT（不计入公司总利润）</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
     if _total_fees > 0:
@@ -820,6 +824,22 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
         if len(loss_records) > 10:
             text += f"\n... 仅显示10条，共 {len(loss_records)} 条\n"
 
+    # 追回奖励记录
+    recovery_records = summary.get('recovery_records', [])
+    if recovery_records:
+        text += "\n<blockquote><b>追回奖励记录</b></blockquote>"
+        text += "<code>编号 | 日期 | 奖励总额 | 通道奖励 | 客户奖励 | 原因</code>\n"
+        for r in recovery_records[:10]:
+            date_str = r['date'][-5:] if r['date'] else ''
+            ch_name = r.get('channel_employee_name') or ''
+            cu_name = r.get('customer_employee_name') or ''
+            ch_link = f"<a href=\"tg://user?id={r['channel_employee_id']}\">{ch_name[:4]}</a>"
+            cu_link = f"<a href=\"tg://user?id={r['customer_employee_id']}\">{cu_name[:4]}</a>"
+            reason = (r.get('reason') or '')[:6]
+            text += f"<code>R{r['id']}</code> | {date_str} | {r['amount']:.2f} | {r['channel_reward']:.2f} {ch_link} | {r['customer_reward']:.2f} {cu_link} | {reason}\n"
+        if len(recovery_records) > 10:
+            text += f"\n... 仅显示10条，共 {len(recovery_records)} 条\n"
+
     # 员工提成汇总（使用引用模块，员工按类型分类）
     text += "\n<blockquote>"
     text += "<b>💰 员工提成汇总</b>\n"
@@ -835,8 +855,9 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
             channel_fee = data.get('channel_fee', 0)
             tech_fee = data.get('tech_fee', 0)
             response_award = data.get('response_award', 0)
+            recovery_reward = data.get('recovery_reward', 0)
 
-            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
             # 明细行（最后一行用 └─，其余用 ├─）
             completion_rate = data.get('completion_rate', 0)
@@ -873,6 +894,9 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）")
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
+
+            if recovery_reward != 0:
+                details.append(f"追回奖励：{recovery_reward:.2f} USDT")
 
             if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
@@ -925,6 +949,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     keyboard = [
         [InlineKeyboardButton("➕ 记录业绩", callback_data="profile_performance_record"),
          InlineKeyboardButton("➖ 记录亏损", callback_data="profile_loss_record")],
+        [InlineKeyboardButton("追回奖励", callback_data="profile_recovery_record")],
         [InlineKeyboardButton("📅 查看其他月份", callback_data="profile_performance_view"),
          InlineKeyboardButton("📥 导出HTML", callback_data="profile_performance_export_select")],
     ]
@@ -1273,6 +1298,8 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
     if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
+    if summary.get('total_recovery', 0) != 0:
+        text += f"<b>本月追回奖励：{summary['total_recovery']:.2f} USDT（不计入公司总利润）</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
     if _total_fees > 0:
@@ -1323,6 +1350,22 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
         if len(loss_records) > 10:
             text += f"\n... 仅显示10条，共 {len(loss_records)} 条\n"
 
+    # 追回奖励记录
+    recovery_records = summary.get('recovery_records', [])
+    if recovery_records:
+        text += "\n<blockquote><b>追回奖励记录</b></blockquote>"
+        text += "<code>编号 | 日期 | 奖励总额 | 通道奖励 | 客户奖励 | 原因</code>\n"
+        for r in recovery_records[:10]:
+            date_str = r['date'][-5:] if r['date'] else ''
+            ch_name = r.get('channel_employee_name') or ''
+            cu_name = r.get('customer_employee_name') or ''
+            ch_link = f"<a href=\"tg://user?id={r['channel_employee_id']}\">{ch_name[:4]}</a>"
+            cu_link = f"<a href=\"tg://user?id={r['customer_employee_id']}\">{cu_name[:4]}</a>"
+            reason = (r.get('reason') or '')[:6]
+            text += f"<code>R{r['id']}</code> | {date_str} | {r['amount']:.2f} | {r['channel_reward']:.2f} {ch_link} | {r['customer_reward']:.2f} {cu_link} | {reason}\n"
+        if len(recovery_records) > 10:
+            text += f"\n... 仅显示10条，共 {len(recovery_records)} 条\n"
+
     # 员工提成汇总（使用引用模块，员工按类型分类）
     text += "\n<blockquote>"
     text += "<b>💰 员工提成汇总</b>\n"
@@ -1338,8 +1381,9 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
             channel_fee = data.get('channel_fee', 0)
             tech_fee = data.get('tech_fee', 0)
             response_award = data.get('response_award', 0)
+            recovery_reward = data.get('recovery_reward', 0)
 
-            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
             # 明细行（最后一行用 └─，其余用 ├─）
             completion_rate = data.get('completion_rate', 0)
@@ -1376,6 +1420,9 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）")
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
+
+            if recovery_reward != 0:
+                details.append(f"追回奖励：{recovery_reward:.2f} USDT")
 
             if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
@@ -2002,6 +2049,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         month_str = ""
         records = []
         loss_records = []
+        recovery_records = []
         total_profit = 0
         employee_data = {}
         company_fees = {}
@@ -2015,6 +2063,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
 
             records.extend(month_summary.get('records', []))
             loss_records.extend(month_summary.get('loss_records', []))
+            recovery_records.extend(month_summary.get('recovery_records', []))
             total_profit += month_summary.get('total_profit', 0)
 
             # 合并公司费用（金额累加，员工/比例信息保留最新）
@@ -2064,6 +2113,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         employee_commission = summary['employee_commission']
         employee_performance = summary['employee_performance']
         loss_records = summary.get('loss_records', [])
+        recovery_records = summary.get('recovery_records', [])
         settings = summary.get('settings', {})
         employee_data = summary.get('employee_data')
         company_fees = summary.get('company_fees', {})
@@ -2071,7 +2121,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
     await query.answer("正在生成HTML...")
 
     # 生成HTML
-    html = generate_performance_html(records, total_profit, employee_commission, employee_performance, year_str, month_str, loss_records, settings, employee_data, company_fees)
+    html = generate_performance_html(records, total_profit, employee_commission, employee_performance, year_str, month_str, loss_records, settings, employee_data, company_fees, recovery_records)
 
     import tempfile, os
     with tempfile.NamedTemporaryFile(mode='w', suffix='.html', encoding='utf-8', delete=False) as f:
@@ -2089,9 +2139,10 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         os.unlink(temp_path)
 
 
-def generate_performance_html(records, total_profit, employee_commission, employee_performance, title, subtitle="", loss_records=None, settings=None, employee_data=None, company_fees=None):
+def generate_performance_html(records, total_profit, employee_commission, employee_performance, title, subtitle="", loss_records=None, settings=None, employee_data=None, company_fees=None, recovery_records=None):
     """生成业绩HTML"""
     total_loss = sum(l['amount'] for l in loss_records) if loss_records else 0
+    total_recovery = sum(r['amount'] for r in recovery_records) if recovery_records else 0
     commission_pct = int((settings or {}).get('commission_rate', 0.1) * 100)
     channel_commission_pct = int((settings or {}).get('channel_commission_rate', 0.1) * 100)
     customer_commission_pct = int((settings or {}).get('customer_commission_rate', 0.1) * 100)
@@ -2169,6 +2220,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
         <h1>📊 {title} 业绩汇总</h1>
         <div class="profit">公司总利润：{total_profit:.2f} USDT</div>
         {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss != 0 else ''}
+        {f'<div class="income">本月追回奖励：{total_recovery:.2f} USDT（不计入公司总利润）</div>' if total_recovery != 0 else ''}
         {f'<div class="loss">公司费用（渠道费/技术费/响应速度奖）：{total_company_fees:.2f} USDT</div>' if total_company_fees > 0 else ''}
     </div>
     <div class="table-container">
@@ -2227,6 +2279,30 @@ def generate_performance_html(records, total_profit, employee_commission, employ
     </div>
 """
 
+    # 追回奖励记录表格
+    if recovery_records:
+        html += """    <div class="table-container">
+        <div class="section-title">追回奖励记录（不计入公司总利润）</div>
+        <table>
+            <thead>
+                <tr><th>编号</th><th>日期</th><th>奖励总额</th><th>通道奖励</th><th>客户奖励</th><th>原因</th></tr>
+            </thead>
+            <tbody>
+"""
+        for r in recovery_records:
+            html += f"""                <tr>
+                    <td>R{r.get('id', '')}</td><td>{r.get('date', '')}</td>
+                    <td class="income">{r.get('amount', 0):.2f}</td>
+                    <td class="income">{r.get('channel_reward', 0):.2f} {r.get('channel_employee_name', '')}</td>
+                    <td class="income">{r.get('customer_reward', 0):.2f} {r.get('customer_employee_name', '')}</td>
+                    <td>{r.get('reason', '')}</td>
+                </tr>
+"""
+        html += """            </tbody>
+        </table>
+    </div>
+"""
+
     html += """    <div class="employee-section">
         <h2>💰 员工提成汇总</h2>
 """
@@ -2241,8 +2317,9 @@ def generate_performance_html(records, total_profit, employee_commission, employ
         channel_fee = emp_data.get('channel_fee', 0)
         tech_fee = emp_data.get('tech_fee', 0)
         response_award = emp_data.get('response_award', 0)
+        recovery_reward = emp_data.get('recovery_reward', 0)
 
-        total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+        total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
         base_salary = emp_data.get('base_salary', 0)
         completion_rate = emp_data.get('completion_rate', 0)
@@ -2276,6 +2353,9 @@ def generate_performance_html(records, total_profit, employee_commission, employ
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）</span>"
             else:
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）</span>"
+
+        if recovery_reward != 0:
+            details += f"<span class=\"employee-fee\">追回奖励 {recovery_reward:.2f} USDT</span>"
 
         if loss_bear != 0:
             details += f"<span class=\"employee-loss\">承担亏损 {loss_bear:.2f} USDT</span>"
@@ -3221,6 +3301,7 @@ LOSS_DELETE = 25
 
 # ========== 比例设置状态 ==========
 PERFORMANCE_SETTINGS = 26
+RECOVERY_RECORD = 27
 
 def _is_keyboard_button(text: str) -> bool:
     """检查是否是键盘按钮"""
@@ -3912,6 +3993,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
         keyboard = [
             [InlineKeyboardButton("➕ 记录业绩", callback_data="profile_performance_record"),
              InlineKeyboardButton("➖ 记录亏损", callback_data="profile_loss_record")],
+            [InlineKeyboardButton("追回奖励", callback_data="profile_recovery_record")],
             [InlineKeyboardButton("◀️ 返回个人中心", callback_data="profile_return")],
         ]
         await query.message.edit_text(
@@ -3949,6 +4031,8 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
     if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
+    if summary.get('total_recovery', 0) != 0:
+        text += f"<b>本月追回奖励：{summary['total_recovery']:.2f} USDT（不计入公司总利润）</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
     if _total_fees > 0:
@@ -3999,6 +4083,22 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
         if len(loss_records) > 10:
             text += f"\n... 仅显示10条，共 {len(loss_records)} 条\n"
 
+    # 追回奖励记录
+    recovery_records = summary.get('recovery_records', [])
+    if recovery_records:
+        text += "\n<blockquote><b>追回奖励记录</b></blockquote>"
+        text += "<code>编号 | 日期 | 奖励总额 | 通道奖励 | 客户奖励 | 原因</code>\n"
+        for r in recovery_records[:10]:
+            date_str = r['date'][-5:] if r['date'] else ''
+            ch_name = r.get('channel_employee_name') or ''
+            cu_name = r.get('customer_employee_name') or ''
+            ch_link = f"<a href=\"tg://user?id={r['channel_employee_id']}\">{ch_name[:4]}</a>"
+            cu_link = f"<a href=\"tg://user?id={r['customer_employee_id']}\">{cu_name[:4]}</a>"
+            reason = (r.get('reason') or '')[:6]
+            text += f"<code>R{r['id']}</code> | {date_str} | {r['amount']:.2f} | {r['channel_reward']:.2f} {ch_link} | {r['customer_reward']:.2f} {cu_link} | {reason}\n"
+        if len(recovery_records) > 10:
+            text += f"\n... 仅显示10条，共 {len(recovery_records)} 条\n"
+
     # 员工提成汇总（使用引用模块，员工按类型分类）
     text += "\n<blockquote>"
     text += "<b>💰 员工提成汇总</b>\n"
@@ -4014,8 +4114,9 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
             channel_fee = data.get('channel_fee', 0)
             tech_fee = data.get('tech_fee', 0)
             response_award = data.get('response_award', 0)
+            recovery_reward = data.get('recovery_reward', 0)
 
-            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
             # 明细行（最后一行用 └─，其余用 ├─）
             completion_rate = data.get('completion_rate', 0)
@@ -4052,6 +4153,9 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）")
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
+
+            if recovery_reward != 0:
+                details.append(f"追回奖励：{recovery_reward:.2f} USDT")
 
             if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
@@ -4104,6 +4208,7 @@ async def profile_performance_menu(update: Update, context: ContextTypes.DEFAULT
     keyboard = [
         [InlineKeyboardButton("➕ 记录业绩", callback_data="profile_performance_record"),
          InlineKeyboardButton("➖ 记录亏损", callback_data="profile_loss_record")],
+        [InlineKeyboardButton("追回奖励", callback_data="profile_recovery_record")],
         [InlineKeyboardButton("📅 查看其他月份", callback_data="profile_performance_view"),
          InlineKeyboardButton("📥 导出HTML", callback_data="profile_performance_export_select")],
     ]
@@ -4452,6 +4557,8 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
     text += f"<b>公司总利润：{summary['total_profit']:.2f} USDT</b>\n"
     if summary.get('total_loss', 0) != 0:
         text += f"<b>本月亏损：{summary['total_loss']:.2f} USDT</b>\n"
+    if summary.get('total_recovery', 0) != 0:
+        text += f"<b>本月追回奖励：{summary['total_recovery']:.2f} USDT（不计入公司总利润）</b>\n"
     _view_fees = summary.get('company_fees', {})
     _total_fees = _view_fees.get('channel_fee', 0) + _view_fees.get('tech_fee', 0) + _view_fees.get('response_award', 0)
     if _total_fees > 0:
@@ -4502,6 +4609,22 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
         if len(loss_records) > 10:
             text += f"\n... 仅显示10条，共 {len(loss_records)} 条\n"
 
+    # 追回奖励记录
+    recovery_records = summary.get('recovery_records', [])
+    if recovery_records:
+        text += "\n<blockquote><b>追回奖励记录</b></blockquote>"
+        text += "<code>编号 | 日期 | 奖励总额 | 通道奖励 | 客户奖励 | 原因</code>\n"
+        for r in recovery_records[:10]:
+            date_str = r['date'][-5:] if r['date'] else ''
+            ch_name = r.get('channel_employee_name') or ''
+            cu_name = r.get('customer_employee_name') or ''
+            ch_link = f"<a href=\"tg://user?id={r['channel_employee_id']}\">{ch_name[:4]}</a>"
+            cu_link = f"<a href=\"tg://user?id={r['customer_employee_id']}\">{cu_name[:4]}</a>"
+            reason = (r.get('reason') or '')[:6]
+            text += f"<code>R{r['id']}</code> | {date_str} | {r['amount']:.2f} | {r['channel_reward']:.2f} {ch_link} | {r['customer_reward']:.2f} {cu_link} | {reason}\n"
+        if len(recovery_records) > 10:
+            text += f"\n... 仅显示10条，共 {len(recovery_records)} 条\n"
+
     # 员工提成汇总（使用引用模块，员工按类型分类）
     text += "\n<blockquote>"
     text += "<b>💰 员工提成汇总</b>\n"
@@ -4517,8 +4640,9 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
             channel_fee = data.get('channel_fee', 0)
             tech_fee = data.get('tech_fee', 0)
             response_award = data.get('response_award', 0)
+            recovery_reward = data.get('recovery_reward', 0)
 
-            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+            total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
             # 明细行（最后一行用 └─，其余用 ├─）
             completion_rate = data.get('completion_rate', 0)
@@ -4555,6 +4679,9 @@ async def profile_performance_view_show(update: Update, context: ContextTypes.DE
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）")
                 else:
                     details.append(f"响应速度奖：{response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）")
+
+            if recovery_reward != 0:
+                details.append(f"追回奖励：{recovery_reward:.2f} USDT")
 
             if loss_bear != 0:
                 details.append(f"承担亏损：{loss_bear:.2f} USDT")
@@ -5181,6 +5308,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         month_str = ""
         records = []
         loss_records = []
+        recovery_records = []
         total_profit = 0
         employee_data = {}
         company_fees = {}
@@ -5194,6 +5322,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
 
             records.extend(month_summary.get('records', []))
             loss_records.extend(month_summary.get('loss_records', []))
+            recovery_records.extend(month_summary.get('recovery_records', []))
             total_profit += month_summary.get('total_profit', 0)
 
             # 合并公司费用（金额累加，员工/比例信息保留最新）
@@ -5243,6 +5372,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         employee_commission = summary['employee_commission']
         employee_performance = summary['employee_performance']
         loss_records = summary.get('loss_records', [])
+        recovery_records = summary.get('recovery_records', [])
         settings = summary.get('settings', {})
         employee_data = summary.get('employee_data')
         company_fees = summary.get('company_fees', {})
@@ -5250,7 +5380,7 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
     await query.answer("正在生成HTML...")
 
     # 生成HTML
-    html = generate_performance_html(records, total_profit, employee_commission, employee_performance, year_str, month_str, loss_records, settings, employee_data, company_fees)
+    html = generate_performance_html(records, total_profit, employee_commission, employee_performance, year_str, month_str, loss_records, settings, employee_data, company_fees, recovery_records)
 
     import tempfile, os
     with tempfile.NamedTemporaryFile(mode='w', suffix='.html', encoding='utf-8', delete=False) as f:
@@ -5268,9 +5398,10 @@ async def profile_performance_export_do(update: Update, context: ContextTypes.DE
         os.unlink(temp_path)
 
 
-def generate_performance_html(records, total_profit, employee_commission, employee_performance, title, subtitle="", loss_records=None, settings=None, employee_data=None, company_fees=None):
+def generate_performance_html(records, total_profit, employee_commission, employee_performance, title, subtitle="", loss_records=None, settings=None, employee_data=None, company_fees=None, recovery_records=None):
     """生成业绩HTML"""
     total_loss = sum(l['amount'] for l in loss_records) if loss_records else 0
+    total_recovery = sum(r['amount'] for r in recovery_records) if recovery_records else 0
     commission_pct = int((settings or {}).get('commission_rate', 0.1) * 100)
     channel_commission_pct = int((settings or {}).get('channel_commission_rate', 0.1) * 100)
     customer_commission_pct = int((settings or {}).get('customer_commission_rate', 0.1) * 100)
@@ -5348,6 +5479,7 @@ def generate_performance_html(records, total_profit, employee_commission, employ
         <h1>📊 {title} 业绩汇总</h1>
         <div class="profit">公司总利润：{total_profit:.2f} USDT</div>
         {f'<div class="loss">📉 本月亏损：{total_loss:.2f} USDT</div>' if total_loss != 0 else ''}
+        {f'<div class="income">本月追回奖励：{total_recovery:.2f} USDT（不计入公司总利润）</div>' if total_recovery != 0 else ''}
         {f'<div class="loss">公司费用（渠道费/技术费/响应速度奖）：{total_company_fees:.2f} USDT</div>' if total_company_fees > 0 else ''}
     </div>
     <div class="table-container">
@@ -5406,6 +5538,30 @@ def generate_performance_html(records, total_profit, employee_commission, employ
     </div>
 """
 
+    # 追回奖励记录表格
+    if recovery_records:
+        html += """    <div class="table-container">
+        <div class="section-title">追回奖励记录（不计入公司总利润）</div>
+        <table>
+            <thead>
+                <tr><th>编号</th><th>日期</th><th>奖励总额</th><th>通道奖励</th><th>客户奖励</th><th>原因</th></tr>
+            </thead>
+            <tbody>
+"""
+        for r in recovery_records:
+            html += f"""                <tr>
+                    <td>R{r.get('id', '')}</td><td>{r.get('date', '')}</td>
+                    <td class="income">{r.get('amount', 0):.2f}</td>
+                    <td class="income">{r.get('channel_reward', 0):.2f} {r.get('channel_employee_name', '')}</td>
+                    <td class="income">{r.get('customer_reward', 0):.2f} {r.get('customer_employee_name', '')}</td>
+                    <td>{r.get('reason', '')}</td>
+                </tr>
+"""
+        html += """            </tbody>
+        </table>
+    </div>
+"""
+
     html += """    <div class="employee-section">
         <h2>💰 员工提成汇总</h2>
 """
@@ -5420,8 +5576,9 @@ def generate_performance_html(records, total_profit, employee_commission, employ
         channel_fee = emp_data.get('channel_fee', 0)
         tech_fee = emp_data.get('tech_fee', 0)
         response_award = emp_data.get('response_award', 0)
+        recovery_reward = emp_data.get('recovery_reward', 0)
 
-        total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award
+        total_income = gross_commission - loss_bear + actual_base + incentive + channel_fee + tech_fee + response_award + recovery_reward
 
         base_salary = emp_data.get('base_salary', 0)
         completion_rate = emp_data.get('completion_rate', 0)
@@ -5455,6 +5612,9 @@ def generate_performance_html(records, total_profit, employee_commission, employ
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，超过 {beaten}/{total_ref} 参考人{cap_note}）</span>"
             else:
                 details += f"<span class=\"employee-fee\">响应速度奖 {response_award:.2f} USDT（公司总收益 × {award_rate*100:.1f}%，回复次数最多（{award_count}次）{cap_note}）</span>"
+
+        if recovery_reward != 0:
+            details += f"<span class=\"employee-fee\">追回奖励 {recovery_reward:.2f} USDT</span>"
 
         if loss_bear != 0:
             details += f"<span class=\"employee-loss\">承担亏损 {loss_bear:.2f} USDT</span>"
@@ -6374,6 +6534,139 @@ ATTENDANCE_ACTION_LABELS = {
     'resume': '恢复服务',
     'check_out': '下线打卡',
 }
+
+
+async def profile_recovery_record_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """记录追回奖励 - 输入信息"""
+    query = update.callback_query
+    user_id = query.from_user.id
+    if not is_authorized(user_id, require_full_access=True):
+        await query.answer("❌ 无权限", show_alert=True)
+        return
+    await query.answer()
+
+    context.user_data["profile_input_state"] = True
+    context.user_data["perf_action"] = "recovery_record"
+
+    from auth import operators as auth_operators
+    employee_list = ""
+    if auth_operators:
+        employee_list = "\n\n现有员工列表：\n"
+        for uid, info in auth_operators.items():
+            name = info.get('first_name') or ''
+            uname = f" @{info['username']}" if info.get('username') else ''
+            employee_list += f"• {name}{uname}（ID: `{uid}`）\n"
+    else:
+        employee_list = "\n\n暂无正式操作员，请先添加操作员"
+
+    keyboard = [[InlineKeyboardButton("◀️ 返回业绩菜单", callback_data="profile_performance_menu")]]
+    await query.message.edit_text(
+        "追回奖励\n\n"
+        "请输入信息，用空格分隔：\n"
+        "`金额 @通道员工 @客户员工 原因`\n\n"
+        "例如：\n"
+        "`1000 @萧诧 @谢文东 亏损追回`\n\n"
+        "说明：\n"
+        "• 金额必须大于0，通道和客户员工各分50%\n"
+        "• 员工用 @用户名 或 用户ID，只能选择正式操作员\n"
+        "• 奖励计入两人的个人业绩汇总，不计入公司总利润"
+        f"{employee_list}"
+        "\n发送 /cancel 取消",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown"
+    )
+    return RECOVERY_RECORD
+
+
+async def profile_recovery_record_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """接收追回奖励记录"""
+    user_id = update.effective_user.id
+    text = update.message.text.strip()
+    if _is_keyboard_button(text):
+        context.user_data.pop("profile_input_state", None)
+        context.user_data.pop("perf_action", None)
+        await update.message.reply_text("请选择功能：", reply_markup=get_main_menu(user_id))
+        return ConversationHandler.END
+    if text == '/cancel':
+        context.user_data.pop("profile_input_state", None)
+        context.user_data.pop("perf_action", None)
+        await update.message.reply_text("❌ 已取消记录", reply_markup=get_main_menu(user_id))
+        return ConversationHandler.END
+
+    context.user_data["_message_handled"] = True
+    import shlex
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = text.split()
+    if len(parts) < 3:
+        await update.message.reply_text("❌ 格式错误，至少需要：金额 通道员工 客户员工\n请重新输入：")
+        return RECOVERY_RECORD
+    try:
+        amount = float(parts[0])
+        if amount <= 0:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text("❌ 金额必须是大于0的数字\n请重新输入：")
+        return RECOVERY_RECORD
+
+    from auth import operators as auth_operators
+
+    def resolve_employee(reference):
+        if reference.startswith('@'):
+            username = reference[1:].lower()
+            for oid, info in auth_operators.items():
+                if (info.get('username') or '').lower() == username:
+                    return oid, info.get('first_name') or info.get('username') or str(oid)
+        elif reference.isdigit():
+            oid = int(reference)
+            if oid in auth_operators:
+                info = auth_operators[oid]
+                return oid, info.get('first_name') or info.get('username') or str(oid)
+        return None
+
+    channel_employee = resolve_employee(parts[1])
+    if not channel_employee:
+        await update.message.reply_text(f"❌ 未找到正式操作员：{parts[1]}\n请重新输入：")
+        return RECOVERY_RECORD
+    customer_employee = resolve_employee(parts[2])
+    if not customer_employee:
+        await update.message.reply_text(f"❌ 未找到正式操作员：{parts[2]}\n请重新输入：")
+        return RECOVERY_RECORD
+
+    channel_employee_id, channel_employee_name = channel_employee
+    customer_employee_id, customer_employee_name = customer_employee
+    reason = " ".join(parts[3:]) if len(parts) > 3 else ""
+
+    from db import add_recovery_record
+    record_id = add_recovery_record(
+        amount=amount,
+        channel_employee_id=channel_employee_id,
+        channel_employee_name=channel_employee_name,
+        customer_employee_id=customer_employee_id,
+        customer_employee_name=customer_employee_name,
+        reason=reason,
+        created_by=user_id
+    )
+    if not record_id:
+        await update.message.reply_text("❌ 记录失败，请稍后重试")
+        return RECOVERY_RECORD
+
+    channel_reward = round(amount / 2, 2)
+    customer_reward = round(amount - channel_reward, 2)
+    keyboard = [[InlineKeyboardButton("◀️ 返回业绩汇总", callback_data="profile_performance_menu")]]
+    await update.message.reply_text(
+        f"✅ 已记录追回奖励\n\n"
+        f"编号：R{record_id}\n"
+        f"奖励总额：{amount:.2f} USDT\n"
+        f"通道员工（{channel_employee_name}）：{channel_reward:.2f} USDT\n"
+        f"客户员工（{customer_employee_name}）：{customer_reward:.2f} USDT\n"
+        f"原因：{reason or '无'}\n\n"
+        "已计入两人的个人业绩汇总，不计入公司总利润。\n"
+        "可继续输入下一条，或返回业绩汇总。",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+    return RECOVERY_RECORD
 
 
 def _format_ts(ts: int) -> str:
