@@ -61,6 +61,9 @@ from handlers.profile import (
     # 亏损记录
     profile_loss_record_start, profile_loss_record_input,
     LOSS_RECORD,
+    # 追回奖励
+    profile_recovery_record_start, profile_recovery_record_input,
+    RECOVERY_RECORD,
     # 比例设置
     profile_performance_settings, profile_set_commission_start, profile_set_channel_commission_start,
     profile_set_customer_commission_start, profile_set_loss_start, profile_set_incentive_start, profile_settings_save,
@@ -1869,6 +1872,8 @@ def main():
                 CallbackQueryHandler(profile_performance_trace, pattern="^profile_performance_trace"),
                 # 亏损记录
                 CallbackQueryHandler(profile_loss_record_start, pattern="^profile_loss_record$"),
+                # 追回奖励
+                CallbackQueryHandler(profile_recovery_record_start, pattern="^profile_recovery_record$"),
                 # 比例设置
                 CallbackQueryHandler(profile_performance_settings, pattern="^profile_performance_settings$"),
             ],
@@ -1908,6 +1913,12 @@ def main():
     # 亏损记录状态
             LOSS_RECORD: [
                 MessageHandler(filters.TEXT & ~filters.COMMAND, profile_loss_record_input),
+                CommandHandler("cancel", profile_cancel),
+                CallbackQueryHandler(profile_performance_menu, pattern="^profile_performance_menu$"),
+            ],
+            # 追回奖励状态
+            RECOVERY_RECORD: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, profile_recovery_record_input),
                 CommandHandler("cancel", profile_cancel),
                 CallbackQueryHandler(profile_performance_menu, pattern="^profile_performance_menu$"),
             ],
