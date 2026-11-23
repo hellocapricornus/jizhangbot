@@ -1518,8 +1518,13 @@ async def profile_performance_edit_start(update: Update, context: ContextTypes.D
         "`编号 金额 国家 @通道员工 @客户员工 原因`\n\n"
         "例如：\n"
         "`L1 3000 埃塞 @萧诧 @谢文东 跑路`\n\n"
+        "**修改追回奖励格式：**\n"
+        "`编号 金额 @通道员工 @客户员工 原因`\n\n"
+        "例如：\n"
+        "`R1 1000 @萧诧 @谢文东 亏损追回`\n\n"
         "💡 业绩编号是数字（如 1、2）\n"
         "💡 亏损编号是 L+数字（如 L1、L2）\n"
+        "💡 追回奖励编号是 R+数字（如 R1、R2），金额会自动平分给两人\n"
         f"{employee_list}"
         "\n❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -1644,11 +1649,67 @@ async def profile_performance_edit_input(update: Update, context: ContextTypes.D
     except:
         parts = text.split()
 
-    # 自动识别：L开头是亏损，纯数字是业绩
-    is_loss = parts[0].upper().startswith('L')
+    # 自动识别：R开头是追回奖励，L开头是亏损，纯数字是业绩
+    head = parts[0].upper()
+    is_recovery = head.startswith('R')
+    is_loss = head.startswith('L')
+
+    # 处理追回奖励修改
+    if is_recovery:
+        if len(parts) < 4:
+            await update.message.reply_text("❌ 追回奖励格式错误，至少需要：编号 金额 @通道员工 @客户员工\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        record_id = parts[0]
+        try:
+            amount = float(parts[1])
+            if amount <= 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("❌ 金额必须是大于0的数字\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        from auth import operators as auth_operators
+
+        def _resolve_recovery_employee(reference):
+            if reference.startswith('@'):
+                username = reference[1:].lower()
+                for oid, info in auth_operators.items():
+                    if (info.get('username') or '').lower() == username:
+                        return oid, info.get('first_name') or info.get('username') or str(oid)
+            elif reference.isdigit():
+                oid = int(reference)
+                if oid in auth_operators:
+                    info = auth_operators[oid]
+                    return oid, info.get('first_name') or info.get('username') or str(oid)
+            return None
+
+        ch_emp = _resolve_recovery_employee(parts[2])
+        if not ch_emp:
+            await update.message.reply_text(f"❌ 未找到正式操作员：{parts[2]}\n请重新输入：")
+            return PERFORMANCE_EDIT
+        cu_emp = _resolve_recovery_employee(parts[3])
+        if not cu_emp:
+            await update.message.reply_text(f"❌ 未找到正式操作员：{parts[3]}\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        reason = " ".join(parts[4:]) if len(parts) > 4 else ""
+
+        from db import get_recovery_record_by_id, update_recovery_record
+        record = get_recovery_record_by_id(record_id)
+        if not record:
+            await update.message.reply_text(f"❌ 未找到编号 {record_id} 的追回奖励记录\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        if update_recovery_record(record_id, amount, ch_emp[0], ch_emp[1],
+                                  cu_emp[0], cu_emp[1], reason, user_id):
+            await update.message.reply_text(f"✅ 已修改编号 {record_id} 的追回奖励")
+        else:
+            await update.message.reply_text("❌ 修改失败")
+            return PERFORMANCE_EDIT
 
     # 处理亏损修改
-    if is_loss:
+    elif is_loss:
         if len(parts) < 6:
             await update.message.reply_text("❌ 亏损格式错误，至少需要6个参数\n请重新输入：")
             return PERFORMANCE_EDIT
@@ -1829,8 +1890,13 @@ async def profile_performance_edit_input(update: Update, context: ContextTypes.D
         "`编号 金额 国家 @通道员工 @客户员工 原因`\n\n"
         "例如：\n"
         "`L1 3000 埃塞 @萧诧 @谢文东 跑路`\n\n"
+        "**修改追回奖励格式：**\n"
+        "`编号 金额 @通道员工 @客户员工 原因`\n\n"
+        "例如：\n"
+        "`R1 1000 @萧诧 @谢文东 亏损追回`\n\n"
         "💡 业绩编号是数字（如 1、2）\n"
         "💡 亏损编号是 L+数字（如 L1、L2）\n"
+        "💡 追回奖励编号是 R+数字（如 R1、R2），金额会自动平分给两人\n"
         f"{employee_list}"
         "\n❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -1859,7 +1925,8 @@ async def profile_performance_delete_start(update: Update, context: ContextTypes
         "🗑️ **删除记录**\n\n"
         "请输入要删除的编号：\n\n"
         "• 业绩编号：`1`、`2` 等\n"
-        "• 亏损编号：`L1`、`L2` 等\n\n"
+        "• 亏损编号：`L1`、`L2` 等\n"
+        "• 追回奖励编号：`R1`、`R2` 等\n\n"
         "💡 系统会根据编号自动识别类型\n"
         "❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -1944,10 +2011,25 @@ async def profile_performance_delete_input(update: Update, context: ContextTypes
 
     context.user_data["_message_handled"] = True
 
-    # 自动识别：L开头是亏损，纯数字是业绩
-    is_loss = text.upper().startswith('L')
+    # 自动识别：R开头是追回奖励，L开头是亏损，纯数字是业绩
+    head = text.upper()
+    is_recovery = head.startswith('R')
+    is_loss = head.startswith('L')
 
-    if is_loss:
+    if is_recovery:
+        # 删除追回奖励
+        from db import get_recovery_record_by_id, delete_recovery_record
+        record = get_recovery_record_by_id(text)
+        if not record:
+            await update.message.reply_text(f"❌ 未找到编号 {text} 的追回奖励记录\n请重新输入：")
+            return PERFORMANCE_DELETE
+
+        if delete_recovery_record(text, operated_by=user_id):
+            await update.message.reply_text(f"✅ 已删除编号 {text} 的追回奖励")
+        else:
+            await update.message.reply_text("❌ 删除失败")
+            return PERFORMANCE_DELETE
+    elif is_loss:
         # 删除亏损
         from db import get_loss_record_by_id, delete_loss_record
         record = get_loss_record_by_id(text)
@@ -1994,7 +2076,8 @@ async def profile_performance_delete_input(update: Update, context: ContextTypes
         "🗑️ **删除记录**\n\n"
         "请输入要删除的编号：\n\n"
         "• 业绩编号：`1`、`2` 等\n"
-        "• 亏损编号：`L1`、`L2` 等\n\n"
+        "• 亏损编号：`L1`、`L2` 等\n"
+        "• 追回奖励编号：`R1`、`R2` 等\n\n"
         "💡 系统会根据编号自动识别类型\n"
         "❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -2443,7 +2526,7 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
     logs = get_performance_logs(limit=1000)
 
     # 筛选本月的日志，只保留业绩和亏损记录，不包含设置
-    month_logs = [l for l in logs if l.get('operated_at', 0) >= current_month_start and l.get('record_type') in ['performance', 'loss']]
+    month_logs = [l for l in logs if l.get('operated_at', 0) >= current_month_start and l.get('record_type') in ['performance', 'loss', 'recovery']]
 
     total_count = len(month_logs)
     total_pages = (total_count + PAGE_SIZE - 1) // PAGE_SIZE
@@ -2476,7 +2559,7 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
 
     # 操作类型映射
     action_map = {'create': '创建', 'update': '修改', 'delete': '删除'}
-    type_map = {'performance': '业绩', 'loss': '亏损'}
+    type_map = {'performance': '业绩', 'loss': '亏损', 'recovery': '追回奖励'}
 
     text = f"📝 记录追溯 - {now.strftime('%Y年%m月')}\n"
     text += f"共 {total_count} 条记录 | 第 {page}/{total_pages} 页\n\n"
@@ -2515,6 +2598,16 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
                     ch_name = clean_text(data.get('channel_employee_name', ''))
                     cu_name = clean_text(data.get('customer_employee_name', ''))
                     text += f"   国家：{country} | 金额：{amount:.0f}\n"
+                    text += f"   通道员工：{ch_name} | 客户员工：{cu_name}\n"
+                    text += f"   原因：{reason}\n"
+                elif l['record_type'] == 'recovery':
+                    amount = data.get('amount', 0)
+                    ch_share = data.get('channel_reward', 0)
+                    cu_share = data.get('customer_reward', 0)
+                    reason = clean_text(data.get('reason', ''))
+                    ch_name = clean_text(data.get('channel_employee_name', ''))
+                    cu_name = clean_text(data.get('customer_employee_name', ''))
+                    text += f"   奖励总额：{amount:.2f} | 通道：{ch_share:.2f} | 客户：{cu_share:.2f}\n"
                     text += f"   通道员工：{ch_name} | 客户员工：{cu_name}\n"
                     text += f"   原因：{reason}\n"
             except:
@@ -4777,8 +4870,13 @@ async def profile_performance_edit_start(update: Update, context: ContextTypes.D
         "`编号 金额 国家 @通道员工 @客户员工 原因`\n\n"
         "例如：\n"
         "`L1 3000 埃塞 @萧诧 @谢文东 跑路`\n\n"
+        "**修改追回奖励格式：**\n"
+        "`编号 金额 @通道员工 @客户员工 原因`\n\n"
+        "例如：\n"
+        "`R1 1000 @萧诧 @谢文东 亏损追回`\n\n"
         "💡 业绩编号是数字（如 1、2）\n"
         "💡 亏损编号是 L+数字（如 L1、L2）\n"
+        "💡 追回奖励编号是 R+数字（如 R1、R2），金额会自动平分给两人\n"
         f"{employee_list}"
         "\n❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -4903,11 +5001,67 @@ async def profile_performance_edit_input(update: Update, context: ContextTypes.D
     except:
         parts = text.split()
 
-    # 自动识别：L开头是亏损，纯数字是业绩
-    is_loss = parts[0].upper().startswith('L')
+    # 自动识别：R开头是追回奖励，L开头是亏损，纯数字是业绩
+    head = parts[0].upper()
+    is_recovery = head.startswith('R')
+    is_loss = head.startswith('L')
+
+    # 处理追回奖励修改
+    if is_recovery:
+        if len(parts) < 4:
+            await update.message.reply_text("❌ 追回奖励格式错误，至少需要：编号 金额 @通道员工 @客户员工\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        record_id = parts[0]
+        try:
+            amount = float(parts[1])
+            if amount <= 0:
+                raise ValueError
+        except ValueError:
+            await update.message.reply_text("❌ 金额必须是大于0的数字\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        from auth import operators as auth_operators
+
+        def _resolve_recovery_employee(reference):
+            if reference.startswith('@'):
+                username = reference[1:].lower()
+                for oid, info in auth_operators.items():
+                    if (info.get('username') or '').lower() == username:
+                        return oid, info.get('first_name') or info.get('username') or str(oid)
+            elif reference.isdigit():
+                oid = int(reference)
+                if oid in auth_operators:
+                    info = auth_operators[oid]
+                    return oid, info.get('first_name') or info.get('username') or str(oid)
+            return None
+
+        ch_emp = _resolve_recovery_employee(parts[2])
+        if not ch_emp:
+            await update.message.reply_text(f"❌ 未找到正式操作员：{parts[2]}\n请重新输入：")
+            return PERFORMANCE_EDIT
+        cu_emp = _resolve_recovery_employee(parts[3])
+        if not cu_emp:
+            await update.message.reply_text(f"❌ 未找到正式操作员：{parts[3]}\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        reason = " ".join(parts[4:]) if len(parts) > 4 else ""
+
+        from db import get_recovery_record_by_id, update_recovery_record
+        record = get_recovery_record_by_id(record_id)
+        if not record:
+            await update.message.reply_text(f"❌ 未找到编号 {record_id} 的追回奖励记录\n请重新输入：")
+            return PERFORMANCE_EDIT
+
+        if update_recovery_record(record_id, amount, ch_emp[0], ch_emp[1],
+                                  cu_emp[0], cu_emp[1], reason, user_id):
+            await update.message.reply_text(f"✅ 已修改编号 {record_id} 的追回奖励")
+        else:
+            await update.message.reply_text("❌ 修改失败")
+            return PERFORMANCE_EDIT
 
     # 处理亏损修改
-    if is_loss:
+    elif is_loss:
         if len(parts) < 6:
             await update.message.reply_text("❌ 亏损格式错误，至少需要6个参数\n请重新输入：")
             return PERFORMANCE_EDIT
@@ -5088,8 +5242,13 @@ async def profile_performance_edit_input(update: Update, context: ContextTypes.D
         "`编号 金额 国家 @通道员工 @客户员工 原因`\n\n"
         "例如：\n"
         "`L1 3000 埃塞 @萧诧 @谢文东 跑路`\n\n"
+        "**修改追回奖励格式：**\n"
+        "`编号 金额 @通道员工 @客户员工 原因`\n\n"
+        "例如：\n"
+        "`R1 1000 @萧诧 @谢文东 亏损追回`\n\n"
         "💡 业绩编号是数字（如 1、2）\n"
         "💡 亏损编号是 L+数字（如 L1、L2）\n"
+        "💡 追回奖励编号是 R+数字（如 R1、R2），金额会自动平分给两人\n"
         f"{employee_list}"
         "\n❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -5118,7 +5277,8 @@ async def profile_performance_delete_start(update: Update, context: ContextTypes
         "🗑️ **删除记录**\n\n"
         "请输入要删除的编号：\n\n"
         "• 业绩编号：`1`、`2` 等\n"
-        "• 亏损编号：`L1`、`L2` 等\n\n"
+        "• 亏损编号：`L1`、`L2` 等\n"
+        "• 追回奖励编号：`R1`、`R2` 等\n\n"
         "💡 系统会根据编号自动识别类型\n"
         "❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -5203,10 +5363,25 @@ async def profile_performance_delete_input(update: Update, context: ContextTypes
 
     context.user_data["_message_handled"] = True
 
-    # 自动识别：L开头是亏损，纯数字是业绩
-    is_loss = text.upper().startswith('L')
+    # 自动识别：R开头是追回奖励，L开头是亏损，纯数字是业绩
+    head = text.upper()
+    is_recovery = head.startswith('R')
+    is_loss = head.startswith('L')
 
-    if is_loss:
+    if is_recovery:
+        # 删除追回奖励
+        from db import get_recovery_record_by_id, delete_recovery_record
+        record = get_recovery_record_by_id(text)
+        if not record:
+            await update.message.reply_text(f"❌ 未找到编号 {text} 的追回奖励记录\n请重新输入：")
+            return PERFORMANCE_DELETE
+
+        if delete_recovery_record(text, operated_by=user_id):
+            await update.message.reply_text(f"✅ 已删除编号 {text} 的追回奖励")
+        else:
+            await update.message.reply_text("❌ 删除失败")
+            return PERFORMANCE_DELETE
+    elif is_loss:
         # 删除亏损
         from db import get_loss_record_by_id, delete_loss_record
         record = get_loss_record_by_id(text)
@@ -5253,7 +5428,8 @@ async def profile_performance_delete_input(update: Update, context: ContextTypes
         "🗑️ **删除记录**\n\n"
         "请输入要删除的编号：\n\n"
         "• 业绩编号：`1`、`2` 等\n"
-        "• 亏损编号：`L1`、`L2` 等\n\n"
+        "• 亏损编号：`L1`、`L2` 等\n"
+        "• 追回奖励编号：`R1`、`R2` 等\n\n"
         "💡 系统会根据编号自动识别类型\n"
         "❌ 发送 /cancel 取消",
         reply_markup=InlineKeyboardMarkup(keyboard),
@@ -5702,7 +5878,7 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
     logs = get_performance_logs(limit=1000)
 
     # 筛选本月的日志，只保留业绩和亏损记录，不包含设置
-    month_logs = [l for l in logs if l.get('operated_at', 0) >= current_month_start and l.get('record_type') in ['performance', 'loss']]
+    month_logs = [l for l in logs if l.get('operated_at', 0) >= current_month_start and l.get('record_type') in ['performance', 'loss', 'recovery']]
 
     total_count = len(month_logs)
     total_pages = (total_count + PAGE_SIZE - 1) // PAGE_SIZE
@@ -5735,7 +5911,7 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
 
     # 操作类型映射
     action_map = {'create': '创建', 'update': '修改', 'delete': '删除'}
-    type_map = {'performance': '业绩', 'loss': '亏损'}
+    type_map = {'performance': '业绩', 'loss': '亏损', 'recovery': '追回奖励'}
 
     text = f"📝 记录追溯 - {now.strftime('%Y年%m月')}\n"
     text += f"共 {total_count} 条记录 | 第 {page}/{total_pages} 页\n\n"
@@ -5774,6 +5950,16 @@ async def profile_performance_trace(update: Update, context: ContextTypes.DEFAUL
                     ch_name = clean_text(data.get('channel_employee_name', ''))
                     cu_name = clean_text(data.get('customer_employee_name', ''))
                     text += f"   国家：{country} | 金额：{amount:.0f}\n"
+                    text += f"   通道员工：{ch_name} | 客户员工：{cu_name}\n"
+                    text += f"   原因：{reason}\n"
+                elif l['record_type'] == 'recovery':
+                    amount = data.get('amount', 0)
+                    ch_share = data.get('channel_reward', 0)
+                    cu_share = data.get('customer_reward', 0)
+                    reason = clean_text(data.get('reason', ''))
+                    ch_name = clean_text(data.get('channel_employee_name', ''))
+                    cu_name = clean_text(data.get('customer_employee_name', ''))
+                    text += f"   奖励总额：{amount:.2f} | 通道：{ch_share:.2f} | 客户：{cu_share:.2f}\n"
                     text += f"   通道员工：{ch_name} | 客户员工：{cu_name}\n"
                     text += f"   原因：{reason}\n"
             except:
