@@ -2195,6 +2195,126 @@ def get_recovery_records(year: int = None, month: int = None) -> list:
         conn.close()
 
 
+def get_recovery_record_by_id(record_id) -> dict:
+    """根据编号获取追回奖励记录（支持 R 前缀）"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        row = c.fetchone()
+        return dict(row) if row else None
+    except Exception as e:
+        logger.error(f"获取追回奖励记录失败: {e}")
+        return None
+    finally:
+        conn.close()
+
+
+def update_recovery_record(record_id, amount: float,
+                           channel_employee_id: int, channel_employee_name: str,
+                           customer_employee_id: int, customer_employee_name: str,
+                           reason: str, operated_by: int) -> bool:
+    """修改追回奖励记录，金额重新平分给通道与客户员工"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        old_row = c.fetchone()
+        if not old_row:
+            return False
+        old_data = dict(old_row)
+
+        channel_reward = round(amount / 2, 2)
+        customer_reward = round(amount - channel_reward, 2)
+
+        c.execute("""
+            UPDATE recovery_records
+            SET amount=?, channel_reward=?, customer_reward=?,
+                channel_employee_id=?, channel_employee_name=?,
+                customer_employee_id=?, customer_employee_name=?, reason=?
+            WHERE id=?
+        """, (amount, channel_reward, customer_reward,
+              channel_employee_id, channel_employee_name,
+              customer_employee_id, customer_employee_name,
+              reason, rid))
+
+        import json
+        now = int(time.time())
+        date_str = old_data.get('date') or datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO performance_logs (record_type, record_id, action, old_data, new_data, operated_by, operated_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, ('recovery', str(rid), 'update',
+              json.dumps(old_data, ensure_ascii=False),
+              json.dumps({
+                  'id': int(rid), 'amount': amount,
+                  'channel_reward': channel_reward, 'customer_reward': customer_reward,
+                  'channel_employee_id': channel_employee_id, 'channel_employee_name': channel_employee_name,
+                  'customer_employee_id': customer_employee_id, 'customer_employee_name': customer_employee_name,
+                  'reason': reason
+              }, ensure_ascii=False),
+              operated_by, now, date_str))
+
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.error(f"修改追回奖励记录失败: {e}")
+        return False
+    finally:
+        conn.close()
+
+
+def delete_recovery_record(record_id, operated_by: int) -> bool:
+    """删除追回奖励记录（支持 R 前缀）"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        old_row = c.fetchone()
+        if not old_row:
+            return False
+        old_data = dict(old_row)
+
+        c.execute("DELETE FROM recovery_records WHERE id=?", (rid,))
+
+        import json
+        now = int(time.time())
+        date_str = old_data.get('date') or datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO performance_logs (record_type, record_id, action, old_data, new_data, operated_by, operated_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, ('recovery', str(rid), 'delete',
+              json.dumps(old_data, ensure_ascii=False),
+              None,
+              operated_by, now, date_str))
+
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.error(f"删除追回奖励记录失败: {e}")
+        return False
+    finally:
+        conn.close()
+
+
 # ========== 亏损记录相关操作 ==========
 
 def add_loss_record(amount: float, country: str, channel_employee_id: int, channel_employee_name: str,
@@ -5861,6 +5981,126 @@ def get_recovery_records(year: int = None, month: int = None) -> list:
     except Exception as e:
         logger.error(f"获取追回奖励记录失败: {e}")
         return []
+    finally:
+        conn.close()
+
+
+def get_recovery_record_by_id(record_id) -> dict:
+    """根据编号获取追回奖励记录（支持 R 前缀）"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        row = c.fetchone()
+        return dict(row) if row else None
+    except Exception as e:
+        logger.error(f"获取追回奖励记录失败: {e}")
+        return None
+    finally:
+        conn.close()
+
+
+def update_recovery_record(record_id, amount: float,
+                           channel_employee_id: int, channel_employee_name: str,
+                           customer_employee_id: int, customer_employee_name: str,
+                           reason: str, operated_by: int) -> bool:
+    """修改追回奖励记录，金额重新平分给通道与客户员工"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        old_row = c.fetchone()
+        if not old_row:
+            return False
+        old_data = dict(old_row)
+
+        channel_reward = round(amount / 2, 2)
+        customer_reward = round(amount - channel_reward, 2)
+
+        c.execute("""
+            UPDATE recovery_records
+            SET amount=?, channel_reward=?, customer_reward=?,
+                channel_employee_id=?, channel_employee_name=?,
+                customer_employee_id=?, customer_employee_name=?, reason=?
+            WHERE id=?
+        """, (amount, channel_reward, customer_reward,
+              channel_employee_id, channel_employee_name,
+              customer_employee_id, customer_employee_name,
+              reason, rid))
+
+        import json
+        now = int(time.time())
+        date_str = old_data.get('date') or datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO performance_logs (record_type, record_id, action, old_data, new_data, operated_by, operated_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, ('recovery', str(rid), 'update',
+              json.dumps(old_data, ensure_ascii=False),
+              json.dumps({
+                  'id': int(rid), 'amount': amount,
+                  'channel_reward': channel_reward, 'customer_reward': customer_reward,
+                  'channel_employee_id': channel_employee_id, 'channel_employee_name': channel_employee_name,
+                  'customer_employee_id': customer_employee_id, 'customer_employee_name': customer_employee_name,
+                  'reason': reason
+              }, ensure_ascii=False),
+              operated_by, now, date_str))
+
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.error(f"修改追回奖励记录失败: {e}")
+        return False
+    finally:
+        conn.close()
+
+
+def delete_recovery_record(record_id, operated_by: int) -> bool:
+    """删除追回奖励记录（支持 R 前缀）"""
+    rid = record_id
+    if isinstance(rid, str):
+        rid = rid.strip()
+        if rid.upper().startswith('R'):
+            rid = rid[1:]
+
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute("SELECT * FROM recovery_records WHERE id=?", (rid,))
+        old_row = c.fetchone()
+        if not old_row:
+            return False
+        old_data = dict(old_row)
+
+        c.execute("DELETE FROM recovery_records WHERE id=?", (rid,))
+
+        import json
+        now = int(time.time())
+        date_str = old_data.get('date') or datetime.now().strftime('%Y-%m-%d')
+        c.execute("""
+            INSERT INTO performance_logs (record_type, record_id, action, old_data, new_data, operated_by, operated_at, date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, ('recovery', str(rid), 'delete',
+              json.dumps(old_data, ensure_ascii=False),
+              None,
+              operated_by, now, date_str))
+
+        conn.commit()
+        return True
+    except Exception as e:
+        logger.error(f"删除追回奖励记录失败: {e}")
+        return False
     finally:
         conn.close()
 
