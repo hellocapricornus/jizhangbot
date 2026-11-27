@@ -2166,8 +2166,17 @@ def add_recovery_record(amount: float, channel_employee_id: int, channel_employe
               channel_employee_id, channel_employee_name,
               customer_employee_id, customer_employee_name,
               reason, created_by, int(time.time()), date))
+        record_id = c.lastrowid
+        # 记录操作日志（复用同一个数据库连接）
+        log_performance_action('recovery', str(record_id), 'create', None, {
+            'id': record_id, 'amount': amount,
+            'channel_reward': channel_reward, 'customer_reward': customer_reward,
+            'channel_employee_id': channel_employee_id, 'channel_employee_name': channel_employee_name,
+            'customer_employee_id': customer_employee_id, 'customer_employee_name': customer_employee_name,
+            'reason': reason, 'date': date
+        }, created_by, conn)
         conn.commit()
-        return c.lastrowid
+        return record_id
     except Exception as e:
         logger.error(f"添加追回奖励失败: {e}")
         return 0
@@ -5956,8 +5965,17 @@ def add_recovery_record(amount: float, channel_employee_id: int, channel_employe
               channel_employee_id, channel_employee_name,
               customer_employee_id, customer_employee_name,
               reason, created_by, int(time.time()), date))
+        record_id = c.lastrowid
+        # 记录操作日志（复用同一个数据库连接）
+        log_performance_action('recovery', str(record_id), 'create', None, {
+            'id': record_id, 'amount': amount,
+            'channel_reward': channel_reward, 'customer_reward': customer_reward,
+            'channel_employee_id': channel_employee_id, 'channel_employee_name': channel_employee_name,
+            'customer_employee_id': customer_employee_id, 'customer_employee_name': customer_employee_name,
+            'reason': reason, 'date': date
+        }, created_by, conn)
         conn.commit()
-        return c.lastrowid
+        return record_id
     except Exception as e:
         logger.error(f"添加追回奖励失败: {e}")
         return 0
