@@ -573,6 +573,7 @@ async def monitor_menu_from_message(update: Update, context: ContextTypes.DEFAUL
 
 async def monitor_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """取消监控操作"""
+    user_id = update.effective_user.id
     context.user_data.pop("monitor_action", None)
     context.user_data.pop("monitor_temp", None)
     await update.message.reply_text("❌ 已取消监控操作", reply_markup=get_monitor_keyboard_markup(user_id))
