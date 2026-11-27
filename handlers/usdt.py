@@ -206,7 +206,7 @@ async def usdt_finish(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from handlers.menu import get_main_menu
     await query.message.reply_text(
         "✅ 查询完成\n\n请选择功能：",
-        reply_markup=get_main_menu(user_id)
+        reply_markup=get_main_menu(query.from_user.id)
     )
 
 async def handle_keyboard(update: Update, context: ContextTypes.DEFAULT_TYPE):
