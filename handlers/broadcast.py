@@ -212,6 +212,7 @@ async def bc_back_to_main(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """返回主菜单并结束对话"""
     query = update.callback_query
     await query.answer()
+    user_id = query.from_user.id
 
     # 发送退出提示
     await query.message.reply_text("✅ 已退出群发功能")
