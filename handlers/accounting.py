@@ -2612,7 +2612,7 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
                 no_category_records.append(r)
 
         total_income_count = len(income_records)
-        message += f"<blockquote>📈 入款 {total_income_count} 笔</blockquote>\n"
+        message += f"<blockquote>入款 {total_income_count} 笔</blockquote>\n"
 
         # 先显示无备注的记录（直接显示，不分组）
         if no_category_records:
@@ -2702,12 +2702,12 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
 
         message += "\n"
     else:
-        message += "📈 入款 0 笔\n\n"
+        message += "入款 0 笔\n\n"
 
     # ==================== 代付出款记录（fee_rate<0）====================
     if daifu_records:
         daifu_sorted = sorted(daifu_records, key=lambda x: x['created_at'], reverse=True)
-        message += f"<blockquote>📤 代付出款 {len(daifu_records)} 笔</blockquote>\n"
+        message += f"<blockquote>代付出款 {len(daifu_records)} 笔</blockquote>\n"
 
         for r in daifu_sorted[:MAX_DISPLAY_RECORDS]:
             dt = beijing_time(r['created_at'])
@@ -2748,7 +2748,7 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
         display_expense = expense_records_sorted[:MAX_DISPLAY_RECORDS]
         total_expense_count = len(expense_records)
 
-        message += f"<blockquote>📉 出款 {total_expense_count} 笔</blockquote>\n"
+        message += f"<blockquote>出款 {total_expense_count} 笔</blockquote>\n"
         if total_expense_count > MAX_DISPLAY_RECORDS:
             message += f" (显示最新{MAX_DISPLAY_RECORDS}条)\n"
 
@@ -2782,7 +2782,7 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
             message += f"  `... 还有 {total_expense_count - MAX_DISPLAY_RECORDS} 条记录`\n"
         message += "\n"
     else:
-        message += "📉 出款 0 笔\n\n"
+        message += "出款 0 笔\n\n"
 
     # ==================== 入款分组统计（只显示有备注的）====================
     if income_records:
@@ -2797,7 +2797,7 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
                 categories[category]['count'] += 1
 
         if categories:
-            message += f"<blockquote>📊 入款分组统计</blockquote>\n"
+            message += f"<blockquote>入款分组统计</blockquote>\n"
             for category, data in categories.items():
                 display_category = get_category_with_flag(category)
                 message += f"{display_category}：{data['cny']:.2f} = {data['usdt']:.2f} USDT ({data['count']}笔)\n"
@@ -2814,20 +2814,20 @@ def format_bill_message(stats: Dict, records: List[Dict], title: str = "当前�
     daifu_count = stats.get('daifu_count', 0)
     pending_usdt = stats.get('pending_usdt', total_income_usdt - total_expense_usdt)
 
-    message += f"💰 费率：{fee_rate}%\n"
-    message += f"💱 汇率：{exchange_rate}\n"
-    message += f"📝 单笔费用：{per_transaction_fee} 元\n\n"
-    message += f"📊 总入款：{total_income_cny:.2f} = {total_income_usdt:.2f} USDT\n"
+    message += f"费率：{fee_rate}%\n"
+    message += f"汇率：{exchange_rate}\n"
+    message += f"单笔费用：{per_transaction_fee} 元\n\n"
+    message += f"总入款：{total_income_cny:.2f} = {total_income_usdt:.2f} USDT\n"
     # 仅有代付记录时才显示总出款，USDT 默认显示负数
     if daifu_count > 0:
         daifu_total_cny = stats.get('daifu_total', 0)
-        message += f"📤 总出款：{daifu_total_cny:.2f} = {daifu_usdt:.2f} USDT\n"
-    message += f"📤 已下发：{total_expense_usdt:.2f} USDT\n"
+        message += f"总出款：{daifu_total_cny:.2f} = {daifu_usdt:.2f} USDT\n"
+    message += f"已下发：{total_expense_usdt:.2f} USDT\n"
 
     if title == "总计账单":
-        message += f"📋 总待出款：{pending_usdt:.2f} USDT"
+        message += f"总待出款：{pending_usdt:.2f} USDT"
     else:
-        message += f"⏳ 待下发：{pending_usdt:.2f} USDT"
+        message += f"待下发：{pending_usdt:.2f} USDT"
 
     return message
 
@@ -4650,7 +4650,7 @@ async def send_bill_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 no_category_records.append(r)
 
         total_income_count = len(income_records)
-        message += f"<blockquote>📈 入款 {total_income_count} 笔</blockquote>\n"
+        message += f"<blockquote>入款 {total_income_count} 笔</blockquote>\n"
 
         # 先显示无备注的记录
         if no_category_records:
@@ -4701,11 +4701,11 @@ async def send_bill_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
             group_total_usdt = sum(r['amount_usdt'] for r in group_records)
             message += f"  小计：{group_total_cny:.2f} = {group_total_usdt:.2f} USDT\n\n"
     else:
-        message += "📈 入款 0 笔\n\n"
+        message += "入款 0 笔\n\n"
 
     # ========== 代付出款记录（fee_rate<0）==========
     if daifu_records:
-        message += f"<blockquote>📤 代付出款 {len(daifu_records)} 笔</blockquote>\n"
+        message += f"<blockquote>代付出款 {len(daifu_records)} 笔</blockquote>\n"
         for r in daifu_records:
             dt = beijing_time(r['created_at'])
             time_str = dt.strftime('%m-%d %H:%M')
@@ -4728,7 +4728,7 @@ async def send_bill_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ========== 出款记录 ==========
     if expense_records:
-        message += f"<blockquote>📉 出款 {len(expense_records)} 笔</blockquote>\n"
+        message += f"<blockquote>出款 {len(expense_records)} 笔</blockquote>\n"
         for r in expense_records:
             dt = beijing_time(r['created_at'])
             time_str = dt.strftime('%m-%d %H:%M')
@@ -4746,7 +4746,7 @@ async def send_bill_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message += f"  {time_link} {amount_usdt:.2f} USDT{mention}\n"
         message += "\n"
     else:
-        message += "📉 出款 0 笔\n\n"
+        message += "出款 0 笔\n\n"
 
     # ========== 统计信息（和 format_bill_message 一致）==========
     stats = context.user_data.get("bill_stats", {})
@@ -4761,17 +4761,17 @@ async def send_bill_page(update: Update, context: ContextTypes.DEFAULT_TYPE):
     total_expense_usdt = stats.get('expense_usdt', 0)
     pending_usdt = stats.get('pending_usdt', total_income_usdt + daifu_usdt - total_expense_usdt)
 
-    message += f"💰 费率：{fee_rate}%\n"
-    message += f"💱 汇率：{exchange_rate}\n"
-    message += f"📝 单笔费用：{per_transaction_fee} 元\n\n"
-    message += f"📊 总入款：{total_income_cny:.2f} = {total_income_usdt:.2f} USDT\n"
+    message += f"费率：{fee_rate}%\n"
+    message += f"汇率：{exchange_rate}\n"
+    message += f"单笔费用：{per_transaction_fee} 元\n\n"
+    message += f"总入款：{total_income_cny:.2f} = {total_income_usdt:.2f} USDT\n"
     if daifu_count > 0:
-        message += f"📤 总出款：{daifu_total_cny:.2f} = {daifu_usdt:.2f} USDT\n"
-    message += f"📤 已下发：{total_expense_usdt:.2f} USDT\n"
+        message += f"总出款：{daifu_total_cny:.2f} = {daifu_usdt:.2f} USDT\n"
+    message += f"已下发：{total_expense_usdt:.2f} USDT\n"
     if title == "总计账单":
-        message += f"📋 总待出款：{pending_usdt:.2f} USDT"
+        message += f"总待出款：{pending_usdt:.2f} USDT"
     else:
-        message += f"⏳ 待下发：{pending_usdt:.2f} USDT"
+        message += f"待下发：{pending_usdt:.2f} USDT"
 
     # 分页按钮
     keyboard = []
@@ -6302,16 +6302,16 @@ async def handle_view_current_bill(update: Update, context: ContextTypes.DEFAULT
 
         try:
             caption_lines = [
-                f"📊 {group_name} 当前账单\n",
-                f"💰 总入款：{stats['income_total']:.2f} 元 ≈ {stats['income_usdt']:.2f} USDT"
+                f"{group_name} 当前账单\n",
+                f"总入款：{stats['income_total']:.2f} 元 ≈ {stats['income_usdt']:.2f} USDT"
             ]
             daifu_count = stats.get('daifu_count', 0)
             if daifu_count > 0:
                 caption_lines.append(
-                    f"📤 总出款：{stats['daifu_total']:.2f} 元 ≈ {stats['daifu_usdt']:.2f} USDT"
+                    f"总出款：{stats['daifu_total']:.2f} 元 ≈ {stats['daifu_usdt']:.2f} USDT"
                 )
-            caption_lines.append(f"📤 已下发：{stats['expense_usdt']:.2f} USDT")
-            caption_lines.append(f"⏳ 待下发：{stats['pending_usdt']:.2f} USDT")
+            caption_lines.append(f"已下发：{stats['expense_usdt']:.2f} USDT")
+            caption_lines.append(f"待下发：{stats['pending_usdt']:.2f} USDT")
             caption_lines.append(
                 f"📝 共 {stats['income_count'] + stats.get('daifu_count', 0) + stats['expense_count']} 条记录"
             )
