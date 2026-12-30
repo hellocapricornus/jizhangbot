@@ -4036,6 +4036,23 @@ async def handle_group_message(update: Update, context: ContextTypes.DEFAULT_TYP
     if not text:
         return
 
+    # ========== 2.5 拉停（回复某条消息发送"拉停"） ==========
+    if text == '拉停' and message.reply_to_message:
+        if not is_authorized(message.from_user.id, require_full_access=False):
+            return
+        now_str = datetime.now(BEIJING_TZ).strftime('%H:%M:%S')
+        stop_text = (
+            "‼️🈲卡 拉停‼️🈲拉停‼️🈲拉停‼️🈲\n\n"
+            "          🚫私自入款一律不予处理🚫\n\n"
+            "🈲🈲🈲  暂停暂停，停止入款  再入不算  ❌❌❌\n"
+            "🈲🈲🈲  暂停暂停，停止入款  再入不算  ❌❌❌\n"
+            "🈲🈲🈲  暂停暂停，停止入款  再入不算  ❌❌❌\n\n"
+            "⚠️⚠️⚠️⚠️ 叫停以后，后入款一律不予处理  ⚠️⚠️\n\n"
+            f"🕐 {now_str}  北京时间"
+        )
+        await message.reply_to_message.reply_text(stop_text)
+        return
+
     # ========== 3. 操作人管理（需要完整权限） ==========
     # 回复消息方式添加/删除操作人
     if message.reply_to_message and text in ['添加操作人', '删除操作人']:
