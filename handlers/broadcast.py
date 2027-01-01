@@ -9,7 +9,7 @@ from telegram.ext import (
 )
 from telegram.error import RetryAfter, TimedOut, NetworkError
 from auth import is_authorized
-from db import get_all_groups_from_db, delete_group_from_db, get_all_categories
+from db import get_all_groups_from_db, delete_group_from_db, mark_group_left, get_all_categories
 from constants import COUNTRY_FLAGS as COUNTRY_EMOJI  # ✅ 新增：从公共常量导入
 from logger import bot_logger as logger  # ✅ 新增：统一日志
 
@@ -56,9 +56,8 @@ async def sync_and_clean_groups(context: ContextTypes.DEFAULT_TYPE):
                 save_group(gid, chat.title, g.get('category', '未分类'))  # 保留原有分类
             valid_groups.append(g)
         except Exception as e:
-            logger.warning(f"检测到已退出群组，正在删除：{gid} ({g['title']}) - {e}")
-            from db import delete_group_from_db
-            delete_group_from_db(gid)
+            logger.warning(f"检测到已退出群组，标记退群（7天后清理数据）：{gid} ({g['title']}) - {e}")
+            mark_group_left(gid)
 
     logger.info(f"同步完成。有效群组：{len(valid_groups)}")
     return valid_groups
