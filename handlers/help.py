@@ -69,6 +69,14 @@ async def handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "移除上一笔 ▫️ <code>移除上一笔</code>\n"
         "撤销指定 ▫️ 回复记账消息：<code>撤销账单</code>\n\n"
 
+        "<blockquote><b>⛔ 拉停通知</b></blockquote>\n"
+        "拉停通知 ▫️ 回复群内消息发送：<code>拉停</code>（自动附带北京时间）\n\n"
+
+        "<blockquote><b>📮 下发地址</b></blockquote>\n"
+        "添加地址 ▫️ 回复客户USDT地址消息：<code>添加下发地址</code>（仅控制人/正式操作员）\n"
+        "确认地址 ▫️ 群内非操作员客户点击确认按钮，1人或2人确认后生效\n"
+        "查询地址 ▫️ <code>发送下发地址</code>（引用客户地址消息）\n\n"
+
         "<blockquote><b>🔍 USDT查询</b></blockquote>\n"
         "查余额 ▫️ 群内发送TRC20/ERC20地址自动查询\n"
         "监控地址 ▫️ 私聊「USDT监控」菜单管理\n"
@@ -100,7 +108,8 @@ async def handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "规则管理 ▫️ 设置国家默认规则\n"
         "业绩汇总 ▫️ 自动计算员工业绩\n"
         "响应速度 ▫️ 员工响应速度实时统计\n"
-        "员工管理 ▫️ 发布任务、设置底薪、设置激励奖\n\n"
+        "员工管理 ▫️ 发布任务、设置底薪、设置激励奖\n"
+        "沉默群组提醒 ▫️ 仅超级管理员可开关（每15天汇报长期无人发言的群组）\n\n"
 
         "<blockquote><b>🛡️ 权限等级</b></blockquote>\n"
         "👨‍💼 管理员 ▫️ 所有功能 + 管理操作员\n"
