@@ -386,6 +386,13 @@ def init_db():
         c.execute("ALTER TABLE groups ADD COLUMN joined_at INTEGER DEFAULT 0")
         logger.info("已为 groups 表添加 joined_at 字段")
 
+    # 数据库迁移：为 groups 表添加 left_at 字段（机器人退群时间）
+    try:
+        c.execute("SELECT left_at FROM groups LIMIT 1")
+    except sqlite3.OperationalError:
+        c.execute("ALTER TABLE groups ADD COLUMN left_at INTEGER DEFAULT 0")
+        logger.info("已为 groups 表添加 left_at 字段")
+
     # 先检查旧表是否存在
     c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='address_transactions'")
     old_table_exists = c.fetchone()
@@ -749,6 +756,14 @@ def init_db():
         c.execute("ALTER TABLE user_preferences ADD COLUMN daily_report_hour INTEGER DEFAULT 9")
         logger.info("已为 user_preferences 表添加每日早报字段")
 
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS bot_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_at INTEGER DEFAULT 0
+        )
+    """)
+
     # 创建索引
     c.execute("CREATE INDEX IF NOT EXISTS idx_records_group_id ON accounting_records(group_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_records_session_id ON accounting_records(session_id)")
@@ -1010,14 +1025,91 @@ def fix_joined_at():
     conn.close()
     logger.info(f"已修复 {count} 个群组的 joined_at")
 
+def _delete_group_related_data(c, group_id: str):
+    """删除群组关联的所有业务数据"""
+    tables = [
+        'accounting_records',
+        'accounting_sessions',
+        'group_accounting_config',
+        'accounting_category_config',
+        'group_users',
+        'user_config',
+        'group_daily_cutoff_config',
+        'address_queries',
+        'group_withdrawal_address',
+        'group_withdrawal_address_pending',
+    ]
+    for table in tables:
+        try:
+            c.execute(f"DELETE FROM {table} WHERE group_id = ?", (group_id,))
+        except sqlite3.OperationalError:
+            pass
+
+
 def delete_group_from_db(group_id: str):
+    """删除群组及其全部关联数据"""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
-    conn.commit()
-    count = c.execute("SELECT count(*) FROM groups").fetchone()[0]
-    logger.info(f"[DB] 群组 {group_id} 已删除。剩余群组数：{count}")
-    conn.close()
+    try:
+        c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
+        _delete_group_related_data(c, group_id)
+        conn.commit()
+        count = c.execute("SELECT count(*) FROM groups").fetchone()[0]
+        logger.info(f"[DB] 群组 {group_id} 及关联数据已删除。剩余群组数：{count}")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[DB] 删除群组 {group_id} 失败: {e}")
+    finally:
+        conn.close()
+
+
+def mark_group_left(group_id: str):
+    """标记机器人已退出群组（保留数据7天）"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute(
+            "UPDATE groups SET left_at = ? WHERE group_id = ? AND (left_at IS NULL OR left_at = 0)",
+            (int(time.time()), group_id)
+        )
+        conn.commit()
+        logger.info(f"[DB] 群组 {group_id} 已标记为机器人退群，7天后清理数据")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[DB] 标记群组 {group_id} 退群失败: {e}")
+    finally:
+        conn.close()
+
+
+def cleanup_left_groups(days: int = 7) -> int:
+    """清理机器人退群超过指定天数的群组数据"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        expire_before = int(time.time()) - days * 86400
+        c.execute("SELECT group_id FROM groups WHERE left_at > 0 AND left_at <= ?", (expire_before,))
+        rows = c.fetchall()
+        deleted = 0
+        for row in rows:
+            group_id = row[0]
+            c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
+            _delete_group_related_data(c, group_id)
+            deleted += 1
+        # 清理超过7天仍待确认的下发地址请求
+        try:
+            c.execute("DELETE FROM group_withdrawal_address_pending WHERE created_at > 0 AND created_at <= ?", (expire_before,))
+        except sqlite3.OperationalError:
+            pass
+        conn.commit()
+        if deleted:
+            logger.info(f"[群组清理] 已删除 {deleted} 个退群超过 {days} 天的群组数据")
+        return deleted
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[群组清理] 清理退群群组失败: {e}")
+        return 0
+    finally:
+        conn.close()
 
 def get_all_groups_from_db(category: str = None):
     conn = get_db_connection()
@@ -1025,9 +1117,9 @@ def get_all_groups_from_db(category: str = None):
     c = conn.cursor()
 
     if category:
-        c.execute("SELECT group_id, title, last_seen, category, joined_at FROM groups WHERE category = ?", (category,))
+        c.execute("SELECT group_id, title, last_seen, category, joined_at, left_at FROM groups WHERE category = ?", (category,))
     else:
-        c.execute("SELECT group_id, title, last_seen, category, joined_at FROM groups")
+        c.execute("SELECT group_id, title, last_seen, category, joined_at, left_at FROM groups")
 
     rows = c.fetchall()
     conn.close()
@@ -1045,7 +1137,8 @@ def get_all_groups_from_db(category: str = None):
             "title": row["title"], 
             "last_seen": row["last_seen"], 
             "category": row["category"], 
-            "joined_at": joined_at
+            "joined_at": joined_at,
+            "left_at": row["left_at"] if "left_at" in row.keys() else 0
         })
 
     return result
@@ -4185,6 +4278,13 @@ def init_db():
         c.execute("ALTER TABLE groups ADD COLUMN joined_at INTEGER DEFAULT 0")
         logger.info("已为 groups 表添加 joined_at 字段")
 
+    # 数据库迁移：为 groups 表添加 left_at 字段（机器人退群时间）
+    try:
+        c.execute("SELECT left_at FROM groups LIMIT 1")
+    except sqlite3.OperationalError:
+        c.execute("ALTER TABLE groups ADD COLUMN left_at INTEGER DEFAULT 0")
+        logger.info("已为 groups 表添加 left_at 字段")
+
     # 先检查旧表是否存在
     c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='address_transactions'")
     old_table_exists = c.fetchone()
@@ -4548,6 +4648,14 @@ def init_db():
         c.execute("ALTER TABLE user_preferences ADD COLUMN daily_report_hour INTEGER DEFAULT 9")
         logger.info("已为 user_preferences 表添加每日早报字段")
 
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS bot_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_at INTEGER DEFAULT 0
+        )
+    """)
+
     # 创建索引
     c.execute("CREATE INDEX IF NOT EXISTS idx_records_group_id ON accounting_records(group_id)")
     c.execute("CREATE INDEX IF NOT EXISTS idx_records_session_id ON accounting_records(session_id)")
@@ -4809,14 +4917,91 @@ def fix_joined_at():
     conn.close()
     logger.info(f"已修复 {count} 个群组的 joined_at")
 
+def _delete_group_related_data(c, group_id: str):
+    """删除群组关联的所有业务数据"""
+    tables = [
+        'accounting_records',
+        'accounting_sessions',
+        'group_accounting_config',
+        'accounting_category_config',
+        'group_users',
+        'user_config',
+        'group_daily_cutoff_config',
+        'address_queries',
+        'group_withdrawal_address',
+        'group_withdrawal_address_pending',
+    ]
+    for table in tables:
+        try:
+            c.execute(f"DELETE FROM {table} WHERE group_id = ?", (group_id,))
+        except sqlite3.OperationalError:
+            pass
+
+
 def delete_group_from_db(group_id: str):
+    """删除群组及其全部关联数据"""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
-    conn.commit()
-    count = c.execute("SELECT count(*) FROM groups").fetchone()[0]
-    logger.info(f"[DB] 群组 {group_id} 已删除。剩余群组数：{count}")
-    conn.close()
+    try:
+        c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
+        _delete_group_related_data(c, group_id)
+        conn.commit()
+        count = c.execute("SELECT count(*) FROM groups").fetchone()[0]
+        logger.info(f"[DB] 群组 {group_id} 及关联数据已删除。剩余群组数：{count}")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[DB] 删除群组 {group_id} 失败: {e}")
+    finally:
+        conn.close()
+
+
+def mark_group_left(group_id: str):
+    """标记机器人已退出群组（保留数据7天）"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        c.execute(
+            "UPDATE groups SET left_at = ? WHERE group_id = ? AND (left_at IS NULL OR left_at = 0)",
+            (int(time.time()), group_id)
+        )
+        conn.commit()
+        logger.info(f"[DB] 群组 {group_id} 已标记为机器人退群，7天后清理数据")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[DB] 标记群组 {group_id} 退群失败: {e}")
+    finally:
+        conn.close()
+
+
+def cleanup_left_groups(days: int = 7) -> int:
+    """清理机器人退群超过指定天数的群组数据"""
+    conn = get_db_connection()
+    c = conn.cursor()
+    try:
+        expire_before = int(time.time()) - days * 86400
+        c.execute("SELECT group_id FROM groups WHERE left_at > 0 AND left_at <= ?", (expire_before,))
+        rows = c.fetchall()
+        deleted = 0
+        for row in rows:
+            group_id = row[0]
+            c.execute("DELETE FROM groups WHERE group_id = ?", (group_id,))
+            _delete_group_related_data(c, group_id)
+            deleted += 1
+        # 清理超过7天仍待确认的下发地址请求
+        try:
+            c.execute("DELETE FROM group_withdrawal_address_pending WHERE created_at > 0 AND created_at <= ?", (expire_before,))
+        except sqlite3.OperationalError:
+            pass
+        conn.commit()
+        if deleted:
+            logger.info(f"[群组清理] 已删除 {deleted} 个退群超过 {days} 天的群组数据")
+        return deleted
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"[群组清理] 清理退群群组失败: {e}")
+        return 0
+    finally:
+        conn.close()
 
 def get_all_groups_from_db(category: str = None):
     conn = get_db_connection()
@@ -4824,9 +5009,9 @@ def get_all_groups_from_db(category: str = None):
     c = conn.cursor()
 
     if category:
-        c.execute("SELECT group_id, title, last_seen, category, joined_at FROM groups WHERE category = ?", (category,))
+        c.execute("SELECT group_id, title, last_seen, category, joined_at, left_at FROM groups WHERE category = ?", (category,))
     else:
-        c.execute("SELECT group_id, title, last_seen, category, joined_at FROM groups")
+        c.execute("SELECT group_id, title, last_seen, category, joined_at, left_at FROM groups")
 
     rows = c.fetchall()
     conn.close()
@@ -4844,7 +5029,8 @@ def get_all_groups_from_db(category: str = None):
             "title": row["title"], 
             "last_seen": row["last_seen"], 
             "category": row["category"], 
-            "joined_at": joined_at
+            "joined_at": joined_at,
+            "left_at": row["left_at"] if "left_at" in row.keys() else 0
         })
 
     return result
@@ -8022,5 +8208,52 @@ def get_employee_monthly_attendance(employee_id: int, year: int, month: int) -> 
     except Exception as e:
         logger.error(f"获取月度在线状态失败: {e}")
         return []
+    finally:
+        conn.close()
+
+
+# ========== 全局机器人设置 ==========
+
+def _ensure_bot_settings_table(c):
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS bot_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT,
+            updated_at INTEGER DEFAULT 0
+        )
+    """)
+
+
+def get_bot_setting(key: str, default: str = None):
+    """读取全局机器人设置"""
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        _ensure_bot_settings_table(c)
+        c.execute("SELECT value FROM bot_settings WHERE key = ?", (key,))
+        row = c.fetchone()
+        if row is not None and row[0] is not None:
+            return row[0]
+        return default
+    except Exception as e:
+        logger.error(f"读取全局设置 {key} 失败: {e}")
+        return default
+    finally:
+        conn.close()
+
+
+def set_bot_setting(key: str, value: str):
+    """保存全局机器人设置"""
+    conn = get_db_connection()
+    try:
+        c = conn.cursor()
+        _ensure_bot_settings_table(c)
+        c.execute(
+            "INSERT OR REPLACE INTO bot_settings (key, value, updated_at) VALUES (?, ?, ?)",
+            (key, str(value), int(time.time()))
+        )
+        conn.commit()
+    except Exception as e:
+        logger.error(f"保存全局设置 {key} 失败: {e}")
     finally:
         conn.close()
