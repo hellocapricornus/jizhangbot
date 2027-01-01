@@ -116,6 +116,13 @@ async def _build_profile_menu(user_id: int, prefs: dict = None, display_name: st
     elif is_authorized(user_id):
         keyboard.append([InlineKeyboardButton("📋 我的任务", callback_data="employee_my_tasks")])
 
+    # ========== 沉默群组提醒开关（仅超级管理员可见） ==========
+    if user_id == OWNER_ID:
+        from db import get_bot_setting
+        inactive_enabled = get_bot_setting("inactive_group_report_enabled", "1") == "1"
+        inactive_status = "已开启" if inactive_enabled else "已关闭"
+        keyboard.append([InlineKeyboardButton(f"沉默群组提醒：{inactive_status}", callback_data="profile_toggle_inactive_report")])
+
     keyboard.append([InlineKeyboardButton("◀️ 返回主菜单", callback_data="profile_back")])
 
     # 构建提示文本
@@ -192,6 +199,26 @@ async def profile_toggle_notify(update: Update, context: ContextTypes.DEFAULT_TY
 
     text, markup = await _build_profile_menu(user_id, prefs, display_name)
     await query.message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
+
+
+# ---------- 沉默群组提醒开关（仅超级管理员） ----------
+async def profile_toggle_inactive_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id
+    if user_id != OWNER_ID:
+        await query.answer("只有超级管理员可以操作", show_alert=True)
+        return ConversationHandler.END
+    await query.answer()
+
+    from db import get_bot_setting, set_bot_setting
+    current = get_bot_setting("inactive_group_report_enabled", "1") == "1"
+    set_bot_setting("inactive_group_report_enabled", "0" if current else "1")
+
+    prefs = get_user_preferences(user_id)
+    display_name = query.from_user.username or query.from_user.first_name or ""
+    text, markup = await _build_profile_menu(user_id, prefs, display_name)
+    await query.message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
+    return ConversationHandler.END
 
 
 # ---------- 默认群发附言 ----------
@@ -3478,6 +3505,13 @@ async def _build_profile_menu(user_id: int, prefs: dict = None, display_name: st
     elif is_authorized(user_id):
         keyboard.append([InlineKeyboardButton("📋 我的任务", callback_data="employee_my_tasks")])
 
+    # ========== 沉默群组提醒开关（仅超级管理员可见） ==========
+    if user_id == OWNER_ID:
+        from db import get_bot_setting
+        inactive_enabled = get_bot_setting("inactive_group_report_enabled", "1") == "1"
+        inactive_status = "已开启" if inactive_enabled else "已关闭"
+        keyboard.append([InlineKeyboardButton(f"沉默群组提醒：{inactive_status}", callback_data="profile_toggle_inactive_report")])
+
     keyboard.append([InlineKeyboardButton("◀️ 返回主菜单", callback_data="profile_back")])
 
     # 构建提示文本
@@ -3554,6 +3588,26 @@ async def profile_toggle_notify(update: Update, context: ContextTypes.DEFAULT_TY
 
     text, markup = await _build_profile_menu(user_id, prefs, display_name)
     await query.message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
+
+
+# ---------- 沉默群组提醒开关（仅超级管理员） ----------
+async def profile_toggle_inactive_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    user_id = query.from_user.id
+    if user_id != OWNER_ID:
+        await query.answer("只有超级管理员可以操作", show_alert=True)
+        return ConversationHandler.END
+    await query.answer()
+
+    from db import get_bot_setting, set_bot_setting
+    current = get_bot_setting("inactive_group_report_enabled", "1") == "1"
+    set_bot_setting("inactive_group_report_enabled", "0" if current else "1")
+
+    prefs = get_user_preferences(user_id)
+    display_name = query.from_user.username or query.from_user.first_name or ""
+    text, markup = await _build_profile_menu(user_id, prefs, display_name)
+    await query.message.edit_text(text, reply_markup=markup, parse_mode="Markdown")
+    return ConversationHandler.END
 
 
 # ---------- 默认群发附言 ----------
