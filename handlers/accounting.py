@@ -1,6 +1,7 @@
 # accounting.py - 完整的记账功能（带备注分组和国旗显示）
 
 import re
+import html
 import time
 import sqlite3
 import logging
@@ -965,6 +966,74 @@ class AccountingManager:
                     updated_at INTEGER DEFAULT 0
                 )
             """)
+
+            # ========== 群下发地址表 ==========
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS group_withdrawal_address (
+                    group_id TEXT PRIMARY KEY,
+                    address TEXT NOT NULL,
+                    chain_type TEXT NOT NULL,
+                    set_by INTEGER NOT NULL,
+                    set_by_name TEXT,
+                    confirmed_by1 INTEGER,
+                    confirmed_by1_name TEXT,
+                    confirmed_by2 INTEGER,
+                    confirmed_by2_name TEXT,
+                    confirmed_at INTEGER DEFAULT 0,
+                    command_message_id INTEGER DEFAULT 0,
+                    source_message_id INTEGER DEFAULT 0,
+                    updated_at INTEGER DEFAULT 0
+                )
+            """)
+
+            # ========== 待确认下发地址请求表（每群仅保留一条） ==========
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS group_withdrawal_address_pending (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    group_id TEXT NOT NULL UNIQUE,
+                    address TEXT NOT NULL,
+                    chain_type TEXT NOT NULL,
+                    source_message_id INTEGER DEFAULT 0,
+                    request_message_id INTEGER DEFAULT 0,
+                    requested_by INTEGER NOT NULL,
+                    requested_by_name TEXT,
+                    sender_id INTEGER DEFAULT 0,
+                    sender_name TEXT DEFAULT '',
+                    command_message_id INTEGER DEFAULT 0,
+                    required_confirmations INTEGER DEFAULT 1,
+                    confirmed_by1 INTEGER,
+                    confirmed_by1_name TEXT,
+                    confirmed_by1_at INTEGER DEFAULT 0,
+                    confirmed_by2 INTEGER,
+                    confirmed_by2_name TEXT,
+                    confirmed_by2_at INTEGER DEFAULT 0,
+                    status TEXT DEFAULT 'pending',
+                    created_at INTEGER DEFAULT 0
+                )
+            """)
+
+            # 迁移：为待确认表补充客户发送人字段
+            for col_name, col_def in [("sender_id", "INTEGER DEFAULT 0"), ("sender_name", "TEXT DEFAULT ''")]:
+                try:
+                    c.execute(f"SELECT {col_name} FROM group_withdrawal_address_pending LIMIT 1")
+                except sqlite3.OperationalError:
+                    c.execute(f"ALTER TABLE group_withdrawal_address_pending ADD COLUMN {col_name} {col_def}")
+                    logger.info(f"已为 group_withdrawal_address_pending 表添加 {col_name} 字段")
+
+            # 迁移：记录“添加下发地址”命令消息ID
+            for table_name in ('group_withdrawal_address', 'group_withdrawal_address_pending'):
+                try:
+                    c.execute(f"SELECT command_message_id FROM {table_name} LIMIT 1")
+                except sqlite3.OperationalError:
+                    c.execute(f"ALTER TABLE {table_name} ADD COLUMN command_message_id INTEGER DEFAULT 0")
+                    logger.info(f"已为 {table_name} 表添加 command_message_id 字段")
+
+            # 迁移：记录客户地址消息ID
+            try:
+                c.execute("SELECT source_message_id FROM group_withdrawal_address LIMIT 1")
+            except sqlite3.OperationalError:
+                c.execute("ALTER TABLE group_withdrawal_address ADD COLUMN source_message_id INTEGER DEFAULT 0")
+                logger.info("已为 group_withdrawal_address 表添加 source_message_id 字段")
 
             conn.commit()
 
@@ -2448,6 +2517,174 @@ class AccountingManager:
         except Exception as e:
             logger.error(f"获取地址统计失败: {e}")
             return {'total_queries': 0, 'first_query': None, 'last_query': None}
+
+    # ==================== 群下发地址 ====================
+
+    def get_group_users(self, group_id: str) -> List[Dict]:
+        """获取群内已记录的用户列表"""
+        try:
+            with self._get_conn() as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT user_id, username, first_name, last_name FROM group_users WHERE group_id = ?",
+                    (group_id,)
+                )
+                rows = c.fetchall()
+            return [{
+                'user_id': row[0],
+                'username': row[1] or '',
+                'first_name': row[2] or '',
+                'last_name': row[3] or ''
+            } for row in rows]
+        except Exception as e:
+            logger.error(f"获取群用户列表失败: {e}")
+            return []
+
+    def get_withdrawal_address(self, group_id: str) -> Optional[Dict]:
+        """获取群当前生效的下发地址"""
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                c = conn.cursor()
+                c.execute("SELECT * FROM group_withdrawal_address WHERE group_id = ?", (group_id,))
+                row = c.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"获取群下发地址失败: {e}")
+            return None
+
+    def get_pending_withdrawal(self, group_id: str) -> Optional[Dict]:
+        """获取群当前待确认的下发地址请求"""
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                c = conn.cursor()
+                c.execute(
+                    "SELECT * FROM group_withdrawal_address_pending WHERE group_id = ? AND status = 'pending'",
+                    (group_id,)
+                )
+                row = c.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"获取待确认下发地址失败: {e}")
+            return None
+
+    def get_pending_withdrawal_by_id(self, pending_id: int) -> Optional[Dict]:
+        """按ID获取待确认下发地址请求"""
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                c = conn.cursor()
+                c.execute("SELECT * FROM group_withdrawal_address_pending WHERE id = ?", (pending_id,))
+                row = c.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"获取待确认下发地址失败: {e}")
+            return None
+
+    def create_pending_withdrawal(self, group_id: str, address: str, chain_type: str,
+                                  source_message_id: int, requested_by: int,
+                                  requested_by_name: str, required_confirmations: int,
+                                  sender_id: int = 0, sender_name: str = '',
+                                  command_message_id: int = 0) -> Optional[int]:
+        """创建待确认下发地址请求（覆盖该群旧请求）"""
+        try:
+            with self._get_conn() as conn:
+                c = conn.cursor()
+                now = int(time.time())
+                c.execute("DELETE FROM group_withdrawal_address_pending WHERE group_id = ?", (group_id,))
+                c.execute("""
+                    INSERT INTO group_withdrawal_address_pending
+                    (group_id, address, chain_type, source_message_id, requested_by,
+                     requested_by_name, sender_id, sender_name, command_message_id,
+                     required_confirmations, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """, (group_id, address, chain_type, source_message_id, requested_by,
+                      requested_by_name, sender_id, sender_name, command_message_id,
+                      required_confirmations, now))
+                pending_id = c.lastrowid
+                conn.commit()
+                return pending_id
+        except Exception as e:
+            logger.error(f"创建待确认下发地址失败: {e}")
+            return None
+
+    def set_pending_request_message(self, pending_id: int, message_id: int) -> bool:
+        """保存机器人确认消息ID"""
+        try:
+            with self._get_conn() as conn:
+                c = conn.cursor()
+                c.execute(
+                    "UPDATE group_withdrawal_address_pending SET request_message_id = ? WHERE id = ?",
+                    (message_id, pending_id)
+                )
+                conn.commit()
+                return True
+        except Exception as e:
+            logger.error(f"更新待确认消息ID失败: {e}")
+            return False
+
+    def confirm_pending_withdrawal(self, pending_id: int, slot: int, user_id: int, user_name: str) -> Dict:
+        """客户确认下发地址（事务处理，同一人只能确认一次）"""
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                c = conn.cursor()
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("SELECT * FROM group_withdrawal_address_pending WHERE id = ?", (pending_id,))
+                row = c.fetchone()
+                if not row or row['status'] != 'pending':
+                    conn.rollback()
+                    return {'status': 'invalid'}
+                pending = dict(row)
+                if user_id == pending['requested_by']:
+                    conn.rollback()
+                    return {'status': 'requester'}
+                if user_id in [pending.get('confirmed_by1'), pending.get('confirmed_by2')]:
+                    conn.rollback()
+                    return {'status': 'already_confirmed'}
+                slot_field = 'confirmed_by1' if slot == 1 else 'confirmed_by2'
+                if pending.get(slot_field):
+                    conn.rollback()
+                    return {'status': 'slot_taken'}
+
+                now = int(time.time())
+                c.execute(
+                    f"UPDATE group_withdrawal_address_pending SET {slot_field} = ?, {slot_field}_name = ?, {slot_field}_at = ? WHERE id = ?",
+                    (user_id, user_name, now, pending_id)
+                )
+                pending[slot_field] = user_id
+                pending[f"{slot_field}_name"] = user_name
+                pending[f"{slot_field}_at"] = now
+                confirmed_count = sum(1 for k in ('confirmed_by1', 'confirmed_by2') if pending.get(k))
+                if confirmed_count < pending['required_confirmations']:
+                    conn.commit()
+                    return {'status': 'pending', 'pending': pending}
+
+                c.execute("SELECT * FROM group_withdrawal_address WHERE group_id = ?", (pending['group_id'],))
+                old_row = c.fetchone()
+                old_address = dict(old_row) if old_row else None
+                c.execute("""
+                    INSERT OR REPLACE INTO group_withdrawal_address
+                    (group_id, address, chain_type, set_by, set_by_name,
+                     confirmed_by1, confirmed_by1_name, confirmed_by2, confirmed_by2_name,
+                     confirmed_at, command_message_id, source_message_id, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    pending['group_id'], pending['address'], pending['chain_type'],
+                    pending.get('sender_id') or pending['requested_by'],
+                    pending.get('sender_name') or pending['requested_by_name'],
+                    pending.get('confirmed_by1'), pending.get('confirmed_by1_name'),
+                    pending.get('confirmed_by2'), pending.get('confirmed_by2_name'),
+                    now, pending.get('command_message_id') or 0,
+                    pending.get('source_message_id') or 0, now
+                ))
+                c.execute("DELETE FROM group_withdrawal_address_pending WHERE id = ?", (pending_id,))
+                conn.commit()
+                return {'status': 'approved', 'pending': pending, 'old_address': old_address}
+        except Exception as e:
+            logger.error(f"确认下发地址失败: {e}")
+            return {'status': 'error'}
 
 
 # 全局实例
@@ -3950,6 +4187,319 @@ async def handle_category_income(update: Update, context: ContextTypes.DEFAULT_T
         await message.reply_text("❌ 格式错误")
 
 
+# ==================== 群下发地址处理 ====================
+
+def _format_user_display(user) -> str:
+    """格式化 Telegram 用户显示名称"""
+    first_name = (getattr(user, 'first_name', None) or '').strip()
+    username = getattr(user, 'username', None) or ''
+    if username:
+        return f"{first_name} (@{username})" if first_name else f"@{username}"
+    return first_name or str(getattr(user, 'id', ''))
+
+
+def _h(value) -> str:
+    """HTML 转义，避免用户名等特殊字符导致 Telegram 解析失败"""
+    return html.escape(str(value or ''))
+
+
+def _withdrawal_address_equal(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    if a.lower().startswith('0x') and b.lower().startswith('0x'):
+        return a.lower() == b.lower()
+    return a == b
+
+
+async def handle_add_withdrawal_address(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """回复客户 USDT 地址消息并发送：添加下发地址"""
+    message = update.message
+    chat = update.effective_chat
+    user = message.from_user
+    group_id = str(chat.id)
+
+    replied = message.reply_to_message
+    if not replied:
+        await message.reply_text("请回复客户发送的 USDT 地址消息，再发送：添加下发地址")
+        return
+
+    replied_text = (replied.text or replied.caption or "").strip()
+    ok, address, chain_type = is_valid_address(replied_text)
+    if not ok or not address:
+        await message.reply_text("被回复的消息中未找到有效的 USDT 地址（支持 TRC20 / ERC20）")
+        return
+
+    # 记录被回复消息的发送人，确保该客户被计入群成员
+    replied_user = replied.from_user
+    if replied_user and not replied_user.is_bot:
+        accounting_manager.update_user_info(
+            group_id, replied_user.id, replied_user.username or "",
+            replied_user.first_name or "", replied_user.last_name or ""
+        )
+    sender_id = replied_user.id if replied_user else 0
+    sender_name = _format_user_display(replied_user) if replied_user else "未知用户"
+
+    current = accounting_manager.get_withdrawal_address(group_id)
+    if current and _withdrawal_address_equal(current['address'], address):
+        await message.reply_text("该地址已是本群当前下发地址")
+        return
+
+    # 统计群内非操作员客户（排除发起人、所有操作员/管理员和机器人）
+    customers = []
+    seen = set()
+    for gu in accounting_manager.get_group_users(group_id):
+        uid = gu['user_id']
+        if uid in seen or uid == user.id or uid == context.bot.id:
+            continue
+        if is_authorized(uid, require_full_access=False):
+            continue
+        seen.add(uid)
+        customers.append(gu)
+
+    if not customers:
+        await message.reply_text("群内除操作人外暂无可确认的客户，无法添加下发地址")
+        return
+
+    required = 1 if len(customers) == 1 else 2
+
+    # 覆盖旧的待确认请求，并让旧按钮失效
+    old_pending = accounting_manager.get_pending_withdrawal(group_id)
+    if old_pending and old_pending.get('request_message_id'):
+        try:
+            await context.bot.edit_message_text(
+                chat_id=chat.id,
+                message_id=old_pending['request_message_id'],
+                text=f"该下发地址确认请求已失效\n\n地址：<code>{_h(old_pending['address'])}</code>",
+                reply_markup=None,
+                parse_mode='HTML'
+            )
+        except Exception:
+            pass
+
+    pending_id = accounting_manager.create_pending_withdrawal(
+        group_id, address, chain_type, replied.message_id,
+        user.id, _format_user_display(user), required,
+        sender_id=sender_id, sender_name=sender_name,
+        command_message_id=message.message_id
+    )
+    if not pending_id:
+        await message.reply_text("创建待确认请求失败，请稍后重试")
+        return
+
+    if required == 1:
+        hint = "需要 1 位群内客户确认"
+        keyboard = [[InlineKeyboardButton("确认", callback_data=f"wa_confirm_{pending_id}_1")]]
+    else:
+        hint = "需要 2 位群内客户确认（两位不同的人各点击一次）"
+        keyboard = [[
+            InlineKeyboardButton("确认 1", callback_data=f"wa_confirm_{pending_id}_1"),
+            InlineKeyboardButton("确认 2", callback_data=f"wa_confirm_{pending_id}_2")
+        ]]
+
+    confirm_text = (
+        "待确认：添加本群下发地址\n\n"
+        f"地址：<code>{_h(address)}</code>\n"
+        f"网络：{_h(chain_type)}\n"
+        f"发送人：{_h(sender_name)}\n\n"
+        f"{hint}\n"
+        "仅非操作员的群内客户可以点击确认"
+    )
+    sent = await replied.reply_text(
+        confirm_text,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode='HTML'
+    )
+    accounting_manager.set_pending_request_message(pending_id, sent.message_id)
+
+
+async def handle_show_withdrawal_address(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """发送：发送下发地址"""
+    group_id = str(update.effective_chat.id)
+    addr = accounting_manager.get_withdrawal_address(group_id)
+    if not addr:
+        await update.message.reply_text("本群尚未设置下发地址")
+        return
+
+    confirmers = [x for x in [addr.get('confirmed_by1_name'), addr.get('confirmed_by2_name')] if x]
+    confirmed_at = (
+        beijing_time(addr['confirmed_at']).strftime('%Y-%m-%d %H:%M:%S')
+        if addr.get('confirmed_at') else '未知'
+    )
+    text = (
+        "本群当前下发地址\n\n"
+        f"地址：<code>{_h(addr['address'])}</code>\n"
+        f"网络：{_h(addr['chain_type'])}\n"
+        f"发送人：{_h(addr.get('set_by_name') or '未知')}\n"
+        f"确认人：{_h('、'.join(confirmers)) if confirmers else '无'}\n"
+        f"生效时间：{confirmed_at}"
+    )
+    command_message_id = addr.get('source_message_id') or 0
+    if command_message_id:
+        try:
+            await context.bot.send_message(
+                chat_id=update.effective_chat.id,
+                text=text,
+                parse_mode='HTML',
+                reply_to_message_id=command_message_id,
+                allow_sending_without_reply=True
+            )
+            return
+        except Exception as e:
+            logger.warning(f"[下发地址] 引用客户地址消息失败，改为普通回复: {e}")
+    await update.message.reply_text(text, parse_mode='HTML')
+
+
+async def handle_withdrawal_confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """处理下发地址确认按钮回调"""
+    query = update.callback_query
+    data = query.data or ""
+    match = re.match(r'^wa_confirm_(\d+)_([12])$', data)
+    if not match:
+        await query.answer()
+        return
+
+    pending_id = int(match.group(1))
+    slot = int(match.group(2))
+    clicker = query.from_user
+    chat = query.message.chat if query.message else update.effective_chat
+    if not chat:
+        await query.answer("无法获取群组信息", show_alert=True)
+        return
+    group_id = str(chat.id)
+
+    pending = accounting_manager.get_pending_withdrawal_by_id(pending_id)
+    if not pending or pending['group_id'] != group_id or pending['status'] != 'pending':
+        await query.answer("该确认请求已失效", show_alert=True)
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+        return
+
+    if clicker.id == pending['requested_by']:
+        await query.answer("操作人不能确认自己添加的地址", show_alert=True)
+        return
+
+    if is_authorized(clicker.id, require_full_access=False):
+        await query.answer("只有非操作员的客户可以确认", show_alert=True)
+        return
+
+    # 校验点击人属于本群
+    member_ok = any(gu['user_id'] == clicker.id for gu in accounting_manager.get_group_users(group_id))
+    if not member_ok:
+        try:
+            member = await context.bot.get_chat_member(chat.id, clicker.id)
+            member_ok = member.status in ['member', 'administrator', 'creator', 'restricted']
+        except Exception:
+            member_ok = False
+    if not member_ok:
+        await query.answer("只有本群成员可以确认", show_alert=True)
+        return
+
+    clicker_name = _format_user_display(clicker)
+    result = accounting_manager.confirm_pending_withdrawal(pending_id, slot, clicker.id, clicker_name)
+    status = result.get('status')
+
+    if status == 'invalid':
+        await query.answer("该确认请求已失效", show_alert=True)
+        return
+    if status == 'requester':
+        await query.answer("操作人不能确认自己添加的地址", show_alert=True)
+        return
+    if status == 'already_confirmed':
+        await query.answer("你已确认过", show_alert=True)
+        return
+    if status == 'slot_taken':
+        await query.answer("该按钮已被其他人确认，请点击另一个按钮", show_alert=True)
+        return
+    if status == 'error':
+        await query.answer("确认失败，请稍后重试", show_alert=True)
+        return
+
+    updated = result['pending']
+    confirmers = [x for x in [updated.get('confirmed_by1_name'), updated.get('confirmed_by2_name')] if x]
+    need = updated['required_confirmations']
+
+    if status == 'pending':
+        buttons = []
+        if not updated.get('confirmed_by1'):
+            buttons.append(InlineKeyboardButton(
+                "确认 1" if need == 2 else "确认",
+                callback_data=f"wa_confirm_{pending_id}_1"
+            ))
+        if need == 2 and not updated.get('confirmed_by2'):
+            buttons.append(InlineKeyboardButton(
+                "确认 2",
+                callback_data=f"wa_confirm_{pending_id}_2"
+            ))
+        markup = InlineKeyboardMarkup([buttons]) if buttons else None
+        sender_display = updated.get('sender_name') or updated.get('requested_by_name') or '未知'
+        text = (
+            "待确认：添加本群下发地址\n\n"
+            f"地址：<code>{_h(updated['address'])}</code>\n"
+            f"网络：{_h(updated['chain_type'])}\n"
+            f"发送人：{_h(sender_display)}\n\n"
+            f"已确认 {len(confirmers)}/{need}：{_h('、'.join(confirmers))}\n"
+            "仅非操作员的群内客户可以点击确认"
+        )
+        await query.answer("确认成功，还需其他客户确认")
+        try:
+            await query.edit_message_text(text, reply_markup=markup, parse_mode='HTML')
+        except Exception:
+            pass
+        return
+
+    # 确认完成，地址已生效
+    confirm_text = '、'.join(confirmers)
+    now_str = datetime.now(BEIJING_TZ).strftime('%Y-%m-%d %H:%M:%S')
+    sender_display = updated.get('sender_name') or updated.get('requested_by_name') or '未知'
+    final_original = (
+        "本群下发地址已确认\n\n"
+        f"地址：<code>{_h(updated['address'])}</code>\n"
+        f"网络：{_h(updated['chain_type'])}\n"
+        f"发送人：{_h(sender_display)}\n"
+        f"确认人：{_h(confirm_text)}"
+    )
+    await query.answer("确认成功，下发地址已生效")
+    try:
+        await query.edit_message_text(final_original, parse_mode='HTML')
+    except Exception:
+        pass
+
+    old = result.get('old_address')
+    if old and not _withdrawal_address_equal(old['address'], updated['address']):
+        change_text = (
+            "本群下发地址已更换\n\n"
+            f"旧地址：<code>{_h(old['address'])}</code>\n"
+            f"新地址：<code>{_h(updated['address'])}</code>（{_h(updated['chain_type'])}）\n"
+            f"发送人：{_h(sender_display)}\n"
+            f"确认人：{_h(confirm_text)}\n"
+            f"更换时间：{now_str}"
+        )
+    else:
+        change_text = (
+            "本群下发地址已生效\n\n"
+            f"地址：<code>{_h(updated['address'])}</code>（{_h(updated['chain_type'])}）\n"
+            f"发送人：{_h(sender_display)}\n"
+            f"确认人：{_h(confirm_text)}\n"
+            f"生效时间：{now_str}"
+        )
+    source_message_id = updated.get('source_message_id') or 0
+    try:
+        if source_message_id:
+            await context.bot.send_message(
+                chat_id=chat.id,
+                text=change_text,
+                parse_mode='HTML',
+                reply_to_message_id=source_message_id,
+                allow_sending_without_reply=True
+            )
+        else:
+            await context.bot.send_message(chat_id=chat.id, text=change_text, parse_mode='HTML')
+    except Exception as e:
+        logger.error(f"[下发地址] 发送生效消息失败: {e}")
+
+
 async def handle_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """处理群组消息中的记账指令"""
     chat = update.effective_chat
@@ -4051,6 +4601,17 @@ async def handle_group_message(update: Update, context: ContextTypes.DEFAULT_TYP
             f"🕐 {now_str}  北京时间"
         )
         await message.reply_to_message.reply_text(stop_text)
+        return
+
+    # ========== 2.6 群下发地址 ==========
+    if text in ['添加下发地址', '发送下发地址']:
+        if not is_authorized(message.from_user.id, require_full_access=True):
+            await message.reply_text("此操作仅限控制人或正式操作员")
+            return
+        if text == '发送下发地址':
+            await handle_show_withdrawal_address(update, context)
+        else:
+            await handle_add_withdrawal_address(update, context)
         return
 
     # ========== 3. 操作人管理（需要完整权限） ==========
