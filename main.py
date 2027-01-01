@@ -17,7 +17,7 @@ from telegram.ext import (
 )
 from config import BOT_TOKEN
 from auth import is_authorized, init_operators_from_db
-from db import init_db, save_group, delete_group_from_db, DB_PATH, get_monitored_addresses
+from db import init_db, save_group, delete_group_from_db, mark_group_left, cleanup_left_groups, DB_PATH, get_monitored_addresses
 from handlers.start import start
 from handlers import monitor, operator, usdt, accounting, broadcast, transfer
 from auth import cmd_update_operator_info
@@ -36,7 +36,7 @@ from handlers.ai_client import get_ai_client, cleanup_expired_conversations
 from handlers.help import handle_help
 from handlers.profile import (
     handle_profile,
-    profile_toggle_notify, profile_signature_start, profile_signature_input,
+    profile_toggle_notify, profile_toggle_inactive_report, profile_signature_start, profile_signature_input,
     profile_back, 
     # ========== 规则管理导入 ==========
     profile_rules_menu, profile_rule_add_start, profile_rule_add_name_input,
@@ -1199,6 +1199,10 @@ async def button_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "profile" or data.startswith("profile_"):
         return
 
+    # ===== ✅ 让下发地址处理器处理确认按钮回调 =====
+    if data.startswith("wa_confirm_"):
+        return
+
     # ===== ✅ 让响应速度处理器处理响应速度相关的回调 =====
     if data.startswith("response_"):
         return
@@ -1462,6 +1466,12 @@ async def button_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def auto_save_group(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat and update.effective_chat.type in ['group', 'supergroup']:
+        message = update.message
+        if not message:
+            return
+        # 机器人消息不计入群组活跃
+        if message.from_user and message.from_user.is_bot:
+            return
         chat_id = str(update.effective_chat.id)
         title = update.effective_chat.title
         try:
@@ -1499,7 +1509,7 @@ async def on_bot_join_or_leave(update: Update, context: ContextTypes.DEFAULT_TYP
     if new_status in ['member', 'administrator']:
         save_group(chat_id, title, '未分类')
     elif new_status in ['left', 'kicked', 'banned']:
-        delete_group_from_db(chat_id)
+        mark_group_left(chat_id)
         await asyncio.sleep(1)
 
 
@@ -1644,6 +1654,120 @@ async def daily_report_loop(app: Application):
             sent_today = False
         await asyncio.sleep(60)
 
+
+# ==================== 沉默群组提醒（每15天） ====================
+INACTIVE_GROUP_DAYS = 15
+INACTIVE_REPORT_HOUR = 10
+
+
+def _build_inactive_groups_messages(inactive_groups, now_ts):
+    """构建沉默群组报告消息列表（超长自动分段）"""
+    beijing_tz = timezone(timedelta(hours=8))
+    header = (
+        f"📋 沉默群组提醒\n\n"
+        f"以下 {len(inactive_groups)} 个群组已超过 {INACTIVE_GROUP_DAYS} 天无人发言：\n\n"
+    )
+    messages = []
+    current = header
+    for idx, (group, last_seen) in enumerate(inactive_groups, 1):
+        last_time_str = datetime.fromtimestamp(last_seen, tz=beijing_tz).strftime('%Y-%m-%d %H:%M:%S')
+        silent_days = max(0, (now_ts - last_seen) // 86400)
+        block = (
+            f"{idx}. {group.get('title', '未知群组')}\n"
+            f"   分类：{group.get('category') or '未分类'}\n"
+            f"   最后发言：{last_time_str}\n"
+            f"   已沉默：{silent_days} 天\n"
+        )
+        if len(current) + len(block) > 4000:
+            messages.append(current.rstrip())
+            current = "📋 沉默群组提醒（续）\n\n"
+        current += block + "\n"
+    if current.strip():
+        messages.append(current.rstrip())
+    return messages
+
+
+async def send_inactive_groups_report(app: Application):
+    """检查超过15天无人发言的群组并私聊发送给控制人和正式操作员"""
+    from db import get_all_groups_from_db, get_bot_setting, set_bot_setting
+    from auth import list_operators, OWNER_ID
+
+    if get_bot_setting("inactive_group_report_enabled", "1") != "1":
+        return
+
+    beijing_tz = timezone(timedelta(hours=8))
+    now_ts = int(datetime.now(beijing_tz).timestamp())
+    threshold = now_ts - INACTIVE_GROUP_DAYS * 86400
+
+    inactive_groups = []
+    for g in get_all_groups_from_db():
+        if g.get("left_at"):
+            continue
+        last_seen = g.get("last_seen") or g.get("joined_at") or 0
+        if last_seen and last_seen < threshold:
+            inactive_groups.append((g, last_seen))
+
+    # 无论是否有沉默群组，都记录本次检查时间，维持15天周期
+    set_bot_setting("inactive_group_report_last_sent", str(now_ts))
+
+    if not inactive_groups:
+        logger.info("[沉默群组] 无超过15天无人发言的群组")
+        return
+
+    inactive_groups.sort(key=lambda x: x[1])
+    messages = _build_inactive_groups_messages(inactive_groups, now_ts)
+
+    recipient_ids = [OWNER_ID] + [uid for uid in list_operators().keys() if uid != OWNER_ID]
+    recipient_ids = list(dict.fromkeys(uid for uid in recipient_ids if uid))
+
+    for uid in recipient_ids:
+        for msg_text in messages:
+            try:
+                await app.bot.send_message(chat_id=uid, text=msg_text)
+            except Exception as e:
+                logger.error(f"[沉默群组] 发送给 {uid} 失败: {e}")
+                break
+    logger.info(f"[沉默群组] 已发送报告，沉默群组数：{len(inactive_groups)}，接收人数：{len(recipient_ids)}")
+
+
+async def inactive_group_report_loop(app: Application):
+    """每15天检查并发送沉默群组报告（北京时间每天10点检查）"""
+    from db import get_bot_setting
+    beijing_tz = timezone(timedelta(hours=8))
+    await asyncio.sleep(10)
+
+    # 启动后立即检查一次（首次部署或已超过15天时发送）
+    try:
+        last_sent = int(get_bot_setting("inactive_group_report_last_sent", "0") or 0)
+        now_ts = int(datetime.now(beijing_tz).timestamp())
+        if last_sent == 0 or now_ts - last_sent >= INACTIVE_GROUP_DAYS * 86400:
+            await send_inactive_groups_report(app)
+    except Exception as e:
+        logger.error(f"[沉默群组] 启动检查失败: {e}")
+
+    while True:
+        try:
+            now = datetime.now(beijing_tz)
+            if now.hour == INACTIVE_REPORT_HOUR:
+                last_sent = int(get_bot_setting("inactive_group_report_last_sent", "0") or 0)
+                now_ts = int(now.timestamp())
+                if last_sent == 0 or now_ts - last_sent >= INACTIVE_GROUP_DAYS * 86400:
+                    await send_inactive_groups_report(app)
+        except Exception as e:
+            logger.error(f"[沉默群组] 定时检查失败: {e}")
+        await asyncio.sleep(60)
+
+
+async def group_cleanup_loop(app: Application):
+    """定期清理机器人退群超过7天的群组数据"""
+    await asyncio.sleep(15)
+    while True:
+        try:
+            cleanup_left_groups(7)
+        except Exception as e:
+            logger.error(f"[群组清理] 清理失败: {e}")
+        await asyncio.sleep(3600)
+
 async def test_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     from config import OWNER_ID
@@ -1761,7 +1885,7 @@ def main():
             except Exception as e:
                 error_msg = str(e).lower()
                 if any(kw in error_msg for kw in ["chat not found", "bot was kicked", "bot is not a member"]):
-                    delete_group_from_db(group_id)
+                    mark_group_left(group_id)
                     deleted += 1
                 else:
                     errors += 1
@@ -1802,6 +1926,12 @@ def main():
     # 内联按钮路由
     app.add_handler(CallbackQueryHandler(button_router), group=0)
 
+    # 下发地址确认按钮回调
+    app.add_handler(CallbackQueryHandler(
+        accounting.handle_withdrawal_confirm_callback,
+        pattern="^wa_confirm_"
+    ), group=1)
+
     # ========== 个人中心 ConversationHandler ==========
     profile_conv = ConversationHandler(
         entry_points=[
@@ -1809,6 +1939,7 @@ def main():
             CallbackQueryHandler(handle_profile, pattern="^profile$"),
             # 子按钮回调
             CallbackQueryHandler(profile_toggle_notify, pattern="^profile_toggle_notify$"),
+            CallbackQueryHandler(profile_toggle_inactive_report, pattern="^profile_toggle_inactive_report$"),
             CallbackQueryHandler(profile_signature_start, pattern="^profile_signature$"),
             CallbackQueryHandler(profile_back, pattern="^profile_back$"),
             # ========== 规则管理入口 ==========
@@ -1981,7 +2112,7 @@ def main():
 
     # 全局群组消息（独立 group，避免被 monitor 抢占）
     app.add_handler(MessageHandler(
-        filters.ChatType.GROUPS & ~filters.COMMAND, 
+        filters.ChatType.GROUPS & ~filters.COMMAND & ~filters.StatusUpdate.ALL,
         auto_save_group
     ), group=4)
 
@@ -1991,6 +2122,8 @@ def main():
     async def post_init(app: Application):
         await auto_classify_all_groups_on_startup(app)
         asyncio.create_task(daily_report_loop(app))
+        asyncio.create_task(inactive_group_report_loop(app))
+        asyncio.create_task(group_cleanup_loop(app))
         asyncio.create_task(cleanup_expired_states())
         asyncio.create_task(cleanup_expired_conversations())
 
